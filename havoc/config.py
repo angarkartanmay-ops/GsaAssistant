@@ -103,6 +103,7 @@ class DashboardCfg(BaseModel):
     url: str = ""
     extra_urls: list[str] = []
     browser_channel: str = "msedge"  # msedge | chrome | chromium
+    browser_path: str = ""  # optional: a specific Chrome/Edge executable to use
     profile_dir: str = str(DATA_DIR / "browser-profile")
     cdp_url: str = ""  # e.g. http://127.0.0.1:9222 to attach to your real Chrome
     wait_ms: int = 4000

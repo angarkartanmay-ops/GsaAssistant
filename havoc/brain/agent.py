@@ -24,7 +24,33 @@ CONFIRM_VERBS = {"discord_post": "Post it", "wa_send": "Send it", "send_reply": 
                  "send_email": "Send it", "run_powershell": "Run it", "write_file": "Overwrite it",
                  "power_action": "Go ahead"}
 PROMISE_RE = re.compile(r"\b(i'?ll|i will|let me|i'?m going to|allow me to)\s+(now\s+)?(check|look|scan|fetch|"
-                        r"pull|see|search|read|go through|find|get|open|grab|review)\b", re.I)
+                        r"pull|see|search|read|go through|find|get|open|grab|review|use|fix|do|send|draft|"
+                        r"try|call|write|post|redo|correct)\b", re.I)
+DRAFT_LINK_RE = re.compile(r"https://mail\.google\.com/mail/\?\S+")
+FALSE_SENT = [  # draft mode: nothing was sent, whatever a small model says
+    (re.compile(r"\s+(?:and|&)\s+sent\b", re.I), ""),
+    (re.compile(r"\b(draft|email|mail)\s+sent\b", re.I), r"\1 ready"),
+    (re.compile(r"\b(has been|have been|was|were|is|got)\s+sent\b", re.I), r"\1 drafted"),
+    (re.compile(r"\bsent\b(?=\s+(?:it|this|that|the|your)\b)", re.I), "drafted"),
+]
+
+
+def pin_draft_links(reply: str, links: list[str]) -> str:
+    """A Gmail draft link must reach him exactly as the tool built it: small models retype it
+    (dropping bcc), and like to say "sent" when nothing went out."""
+    if not links:
+        return reply
+    reply = DRAFT_LINK_RE.sub("", reply)
+    # leftovers of the retyped link: "[here](...)", "[", "()", "at :"
+    reply = re.sub(r"\[([^\]\n]*)\]\(\s*\)?", r"\1", reply)
+    reply = re.sub(r"\(\s*\)|\[\s*\]|<\s*>", "", reply)
+    reply = re.sub(r"\s*(?:\bat|\bhere|:)?\s*[\[(<]?\s*$", "", reply, flags=re.M)
+    for pattern, repl in FALSE_SENT:
+        reply = pattern.sub(repl, reply)
+    reply = re.sub(r"[ \t]+$", "", reply, flags=re.M).rstrip().rstrip(":").rstrip()
+    return reply + "\n\nNothing's sent yet. Open the draft and press Send:\n" + "\n".join(dict.fromkeys(links))
+
+
 NO_RE = re.compile(r"^\s*(no|nope|nah|n|cancel|stop|don'?t|abort|hold on|wait|scrap( that| it)?)\b", re.I)
 
 # Keyword routing keeps the tool list small so an 8B model stays accurate and fast.
@@ -45,7 +71,7 @@ CORE_GROUPS = {"core"}
 # Questions about his real data must be answered from a tool, never from the model's imagination.
 ACTION_RE = re.compile(r"\b(post|send|tell(?!\s+(?:me|us)\b)|share|reply|draft|write|email|add|remind|delete|undo|"
                        r"open|run|mark|forward|announce|schedule|remember|forget|set|create|make)\b", re.I)
-URL_RE = re.compile(r"https?://[^\s<>\"')\]]+|\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|in|io|ai|dev|gov|co)(?:/[^\s<>\"')\]]*)?", re.I)
+URL_RE = re.compile(r"https?://(?:[^\s<>\"'()\[\]]|\([^\s<>\"'()]*\))+|\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|in|io|ai|dev|gov|co)(?:/[^\s<>\"')\]]*)?", re.I)
 GROUND_KEYS: list[tuple[str, tuple[str, ...]]] = [
     ("wa_read", ("whatsapp", "wa group", "wa gc", " gc", "group chat")),
     ("discord_read", ("discord",)),
@@ -90,6 +116,7 @@ class Pending:
 
 class Agent:
     def __init__(self, rt: Any, registry: Registry = REGISTRY):
+        self.turn_links: list[str] = []
         self.rt = rt
         self.registry = registry
         self.pending: Optional[Pending] = None
@@ -117,8 +144,10 @@ class Agent:
         self.rt.memory.add_message("user", text, channel)
         async with self.lock:
             await _emit({"type": "state", "state": "thinking"})
+            self.turn_links = []
             try:
                 reply = await self._respond(text, channel, _emit)
+                reply = pin_draft_links(reply, self.turn_links)
             except LLMError as e:
                 reply = (f"My language core isn't answering ({e}). Check that Ollama is running "
                          f"and the model is pulled: `ollama pull {self.rt.cfg.llm.model}`.")
@@ -138,6 +167,8 @@ class Agent:
 
     async def _respond(self, text: str, channel: str, emit: Emit) -> str:
         self.rt.current_channel = channel  # tools use it, e.g. only open a browser if you're at the PC
+        if not self.pending:
+            self.rt.current_request = text  # tools can recover details a small model drops
         note: Optional[str] = None
         if self.pending:
             p = self.pending
@@ -192,7 +223,8 @@ class Agent:
                     calls.extend(chunk["tool_calls"])
             if not calls:
                 ungrounded = bool(must_ground) and not used_tools and self.registry.get(must_ground) is not None
-                if tools and not used_tools and not nudged and (ungrounded or PROMISE_RE.search(content)):
+                # Announced instead of acted (before any tool, or after a tool told it to use another one).
+                if tools and not nudged and (ungrounded or PROMISE_RE.search(content)):
                     # Small models like to announce "I'll check", or answer from imagination.
                     nudged = True
                     await emit({"type": "retract"})
@@ -254,6 +286,7 @@ class Agent:
                     f"preview and ask a short yes/no question:\n{preview}")
         await emit({"type": "tool", "name": name, "status": "running", "args": args})
         result = await self.registry.call(self.rt, name, args)
+        self.turn_links += DRAFT_LINK_RE.findall(result)
         await emit({"type": "tool", "name": name, "status": "done"})
         return result
 

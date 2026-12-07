@@ -60,6 +60,7 @@ dashboard:
   extra_urls: []              # other pages to read too (leaderboard, reports...)
   browser_channel: msedge     # msedge is on every Windows 11 PC; chrome also works
   profile_dir: data/browser-profile
+  browser_path: ""            # optional: full path to a chrome.exe/msedge.exe to use instead
   cdp_url: ""                 # fallback: http://127.0.0.1:9222 (see README "Dashboard won't sign in")
   wait_ms: 4000
   refresh_minutes: 60

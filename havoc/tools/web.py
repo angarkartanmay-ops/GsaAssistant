@@ -164,6 +164,7 @@ async def fetch_text(rt: Any, url: str, logged_in: bool = False) -> tuple[str, s
                 return wiki
         except httpx.HTTPError:
             pass
+    plain: tuple[str, str] | None = None
     if not use_browser:
         try:
             async with httpx.AsyncClient(follow_redirects=True, timeout=25, headers={"User-Agent": UA}) as c:
@@ -178,10 +179,20 @@ async def fetch_text(rt: Any, url: str, logged_in: bool = False) -> tuple[str, s
                 title = (re.search(r"<title[^>]*>(.*?)</title>", r.text, re.S | re.I) or [None, url])[1]
                 if len(text) >= 400 and not JS_HINTS.search(r.text[:20000]) and not CHALLENGE.search(title):
                     return _strip_tags(title), text
+                if text.strip() and not CHALLENGE.search(title):
+                    plain = (_strip_tags(title), text)
             # Too little text, a JavaScript app, or the site refused a simple client: render it.
         except httpx.HTTPError:
             pass
-    dump = await rt.dashboard.render(url, logged_in=use_browser)
+    try:
+        dump = await rt.dashboard.render(url, logged_in=use_browser)
+    except BlockedError:
+        raise
+    except Exception as e:  # noqa: BLE001 - browser missing or crashed: use what plain HTTP got
+        if plain:
+            return plain[0], plain[1] + "\n\n(Read without the browser; parts that need JavaScript may be missing.)"
+        raise RuntimeError(f"Couldn't open the page in HAVOC's browser ({e}). Run `python -m playwright install chromium` "
+                           "on the PC, or set dashboard.browser_path.") from e
     if CHALLENGE.search(dump.title) or (len(dump.text) < 1500 and CHALLENGE.search(dump.text)):
         raise BlockedError(f"{urlparse(url).netloc} blocks automated access (bot check). Try another source.")
     return dump.title or url, dump.for_llm(MAX_PAGE_CHARS)

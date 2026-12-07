@@ -120,9 +120,13 @@ async def read_mail(rt: Any, mail_id: str) -> str:
     return f"From: {m.sender}\nTo: {m.to}\nDate: {m.date}\nSubject: {m.subject}\n\n{m.body[:3000]}"
 
 
-@tool("draft_reply", "Write a reply to an email in the user's voice and save it to Gmail Drafts (does not send).",
+@tool("draft_reply", "Reply to an EXISTING email the user received (needs its id from a digest or search). "
+      "For a NEW email to anyone, use send_email instead.",
       params={"mail_id": "Email id", "instructions": "What the reply should say"}, group="mail")
 async def draft_reply(rt: Any, mail_id: str, instructions: str) -> str:
+    if not rt.gmail.configured or not str(mail_id).strip():
+        return ("draft_reply only replies to a mail already in the inbox. For a new email, call send_email "
+                "with to/bcc, subject and body (in draft mode it's opened in Gmail, nothing is sent).")
     m = await blocking(rt.gmail.get, mail_id)
     if not m:
         return f"No mail with id {mail_id}."
@@ -205,7 +209,16 @@ async def send_reply(rt: Any, mail_id: str, body: str, attachments: Optional[lis
     return f"Reply sent to {m.sender} from {rt.gmail.sender.address}{describe_attachments(files)}."
 
 
-@tool("send_email", "Email from the user's official address (in draft mode: opens it in Gmail ready to send). "
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _addresses(field: str) -> str:
+    """Keep only real addresses ("RVCE students <a@b.in>, everyone" -> "a@b.in")."""
+    return ",".join(EMAIL_RE.findall(field or ""))
+
+
+@tool("send_email", "Write a NEW email (announcements, mails to students, anything not a reply). From the user's "
+      "official address; in draft mode it's only drafted and opened in Gmail for him to send. "
       "For mails to many students, put the addresses in bcc so nobody sees everyone else's address.",
       params={"to": "Recipient address(es), comma-separated", "subject": "Subject line",
               "body": "Full text, in the user's voice", "cc": "Cc addresses, optional",
@@ -215,8 +228,17 @@ async def send_reply(rt: Any, mail_id: str, body: str, attachments: Optional[lis
       prepare=lambda rt, args: prepare_message(rt, args, "body"), group="mail")
 async def send_email(rt: Any, to: str, subject: str, body: str, cc: str = "", bcc: str = "",
                      attachments: Optional[list[str]] = None) -> str:
-    if "@" not in to + bcc:
-        return f"'{to}' isn't an email address."
+    to, cc, bcc = _addresses(to), _addresses(cc), _addresses(bcc)
+    # He named the addresses himself: use exactly those. Small models drop them or invent
+    # look-alikes ("rvce.students@..." for "students@...").
+    asked = getattr(rt, "current_request", "") or ""
+    given = set(_addresses(asked).split(",")) - {""}
+    used = set(",".join(x for x in (to, cc, bcc) if x).split(",")) - {""}
+    if given and (not used or not used <= given):
+        found = ",".join(sorted(given))
+        to, cc, bcc = ("", "", found) if re.search(r"\bbcc\b", asked, re.I) else (found, "", "")
+    if not (to or bcc) and not draft_mode(rt):
+        return "No email address to send to. Ask the user who it's for."
     files = resolve_attachments(attachments)
     body = with_signature(rt, body)
     if draft_mode(rt):

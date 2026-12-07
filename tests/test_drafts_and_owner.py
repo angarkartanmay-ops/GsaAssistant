@@ -89,3 +89,59 @@ async def test_discord_channel_by_id_or_link(cfg):
     assert await dc._channel("#general") is general
     with pytest.raises(DiscordError):
         await dc._channel("1571025488242019999")
+
+
+@pytest.mark.asyncio
+async def test_dropped_recipient_is_recovered_from_the_request(make_rt, monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
+    rt = make_rt([{"tool": "send_email", "args": {"to": "rvce.edu.in", "subject": "Gemini workshop",
+                                                  "body": "Friday 4pm, seminar hall."}},
+                  "Draft's open, Sir."])
+    rt.cfg.gmail.send_mode = "draft"
+    await rt.ask("Draft an email to the RVCE students (bcc students@rvce.edu.in) about the workshop")
+    q = parse_qs(urlparse(opened[0]).query)
+    assert q["bcc"] == ["students@rvce.edu.in"] and q.get("to", [""]) == [""]
+
+
+@pytest.mark.asyncio
+async def test_new_email_request_never_ends_in_draft_reply(make_rt):
+    rt = make_rt([{"tool": "draft_reply", "args": {"mail_id": "", "instructions": "say hi"}}, "Done."])
+    await rt.ask("draft an email to the students about Friday")
+    tool_result = [m for m in rt.llm.calls[-1]["messages"] if m["role"] == "tool"][-1]["content"]
+    assert "send_email" in tool_result
+
+
+@pytest.mark.asyncio
+async def test_promise_after_a_tool_still_gets_nudged(make_rt):
+    rt = make_rt([{"tool": "web_search", "args": {"query": "gemini"}},
+                  "Let me draft that now.",       # announced, didn't act
+                  "Here it is, Sir."])
+    reply = await rt.ask("look up gemini and draft a post")
+    assert "Let me draft" not in reply and len(rt.llm.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_reply_carries_the_exact_draft_link_and_never_claims_sent(make_rt, monkeypatch):
+    monkeypatch.setattr("webbrowser.open", lambda url: None)
+    rt = make_rt([{"tool": "send_email", "args": {"to": "", "bcc": "students@rvce.edu.in",
+                                                  "subject": "Workshop", "body": "Friday 4pm."}},
+                  "Email drafted and sent, Sir. Press Send: https://mail.google.com/mail/?view=cm&su=Workshop"])
+    rt.cfg.gmail.send_mode = "draft"
+    reply = await rt.ask("draft the workshop mail, bcc students@rvce.edu.in")
+    assert "and sent" not in reply and "Nothing's sent yet" in reply
+    link = [w for w in reply.split() if w.startswith("https://mail.google.com")]
+    assert len(link) == 1 and "bcc=students%40rvce.edu.in" in link[0]
+
+
+@pytest.mark.asyncio
+async def test_invented_lookalike_address_is_replaced(make_rt, monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
+    rt = make_rt([{"tool": "send_email", "args": {"to": "rvce.students@rvce.edu.in", "subject": "W", "body": "x"}},
+                  "Draft sent to rvce.students@rvce.edu.in, Sir."])
+    rt.cfg.gmail.send_mode = "draft"
+    reply = await rt.ask("Draft an email (bcc students@rvce.edu.in) about the workshop")
+    q = parse_qs(urlparse(opened[0]).query)
+    assert q["bcc"] == ["students@rvce.edu.in"] and "to" not in q
+    assert "Draft sent" not in reply

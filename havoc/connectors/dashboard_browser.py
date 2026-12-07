@@ -84,6 +84,9 @@ class DashboardBrowser:
                       viewport={"width": 1366, "height": 900},
                       args=["--disable-blink-features=AutomationControlled"])
         channel = self.cfg.browser_channel if self.cfg.browser_channel != "chromium" else None
+        if self.cfg.browser_path:
+            kwargs["executable_path"] = self.cfg.browser_path
+            channel = None
         try:
             ctx = await pw.chromium.launch_persistent_context(channel=channel, **kwargs)
         except Exception as e:  # noqa: BLE001  - channel browser not installed
@@ -179,7 +182,10 @@ class DashboardBrowser:
         async with async_playwright() as pw:
             channel = self.cfg.browser_channel if self.cfg.browser_channel != "chromium" else None
             try:
-                browser = await pw.chromium.launch(headless=True, channel=channel)
+                if self.cfg.browser_path:
+                    browser = await pw.chromium.launch(headless=True, executable_path=self.cfg.browser_path)
+                else:
+                    browser = await pw.chromium.launch(headless=True, channel=channel)
             except Exception:  # noqa: BLE001 - channel browser not installed
                 browser = await pw.chromium.launch(headless=True)
             try:

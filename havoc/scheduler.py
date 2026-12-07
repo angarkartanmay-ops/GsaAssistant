@@ -25,6 +25,7 @@ class Scheduler:
             asyncio.create_task(self._every(120, self.check_whatsapp, delay=40)),
             asyncio.create_task(self._every(self.cfg.dashboard.refresh_minutes * 60, self.check_dashboard, delay=90)),
             asyncio.create_task(self._every(30, self.check_briefing)),
+            asyncio.create_task(self._every(600, self.watchdog, delay=180)),
         ]
 
     async def _every(self, seconds: float, fn, delay: float = 0) -> None:  # noqa: ANN001
@@ -41,10 +42,19 @@ class Scheduler:
             self.rt.memory.finish_reminder(rid)
             await self.rt.notify("Reminder", text, speak=f"{self.cfg.assistant.address_as}, a reminder: {text}")
 
+    def _health(self, name: str, ok: bool, detail: str = "") -> None:
+        """Outcome of the last real check of a connection (read by connector_status and the watchdog)."""
+        self.rt.memory.set(f"health.{name}", {"ok": ok, "detail": detail[:200], "ts": time.time()})
+
     async def check_mail(self) -> None:
         if not self.rt.gmail.configured:
             return
-        mails = await blocking(self.rt.gmail.gsa_mails, 2, True, 15)
+        try:
+            mails = await blocking(self.rt.gmail.gsa_mails, 2, True, 15)
+        except Exception as e:
+            self._health("gmail", False, str(e))
+            raise
+        self._health("gmail", True)
         fresh = [m for m in mails if self.rt.memory.mark_seen("gmail", m.msgid)]
         if not fresh:
             return
@@ -81,11 +91,46 @@ class Scheduler:
         if not self.rt.dashboard.configured:
             return
         from .tools.dashboard import sync_dashboard
-        res = await sync_dashboard(self.rt)
+        try:
+            res = await sync_dashboard(self.rt)
+        except Exception as e:
+            self._health("dashboard", False, str(e))
+            raise
+        self._health("dashboard", True, f"{res['count']} item(s)")
         if res["new"] and self.rt.memory.get("dashboard_initialised", False):
             await self.rt.notify("New dashboard task", "; ".join(res["new"][:5]),
                                  speak=f"The dashboard has {len(res['new'])} new task(s). The first: {res['new'][0]}.")
         self.rt.memory.set("dashboard_initialised", True)
+
+    # Fix to suggest when a connection drops.
+    FIXES = {
+        "llm": "Start Ollama (it's in the tray) or run: ollama serve",
+        "gmail": "Check the Gmail App Password in Connections; Google revokes it if your account password changes.",
+        "dashboard": "Press 'Sign in on this PC' in Connections; the portal session expired.",
+        "discord": "Check the bot token in Connections and that the bot is still in your server.",
+        "whatsapp": "Scan the QR in Connections again (WhatsApp, Linked devices), or restart HAVOC.",
+    }
+    NAMES = {"llm": "The brain (Ollama)", "gmail": "Mail", "dashboard": "The GSA dashboard",
+             "discord": "Discord", "whatsapp": "WhatsApp"}
+
+    async def watchdog(self) -> None:
+        """Every 10 minutes: tell Sir the moment a connection breaks, and when it's back."""
+        status = await self.rt.connector_status()
+        last: dict = self.rt.memory.get("watch.last", {})
+        for key, name in self.NAMES.items():
+            if key not in status:
+                continue
+            now = status[key]
+            if now.get("detail") in ("not set", "no token"):
+                continue  # never set up: nothing to watch
+            was = last.get(key)
+            if now.get("ok") and was is False:
+                await self.rt.notify(f"{name} is back", "Reconnected.")
+            elif not now.get("ok") and was is not False:
+                await self.rt.notify(f"{name} needs attention", f"{now.get('detail', '')}. {self.FIXES[key]}",
+                                     speak=f"{self.cfg.assistant.address_as}, {name.lower()} just disconnected. Details are on screen.")
+            last[key] = bool(now.get("ok"))
+        self.rt.memory.set("watch.last", last)
 
     async def check_briefing(self) -> None:
         hhmm = self.cfg.scheduler.briefing_time

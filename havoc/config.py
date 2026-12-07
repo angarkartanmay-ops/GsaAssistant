@@ -107,6 +107,7 @@ class DashboardCfg(BaseModel):
     cdp_url: str = ""  # e.g. http://127.0.0.1:9222 to attach to your real Chrome
     wait_ms: int = 4000
     refresh_minutes: int = 60
+    follow_links: int = 4  # also read up to N task/mission/report pages linked from the dashboard
 
 
 class DiscordCfg(BaseModel):

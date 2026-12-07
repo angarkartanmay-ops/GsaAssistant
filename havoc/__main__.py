@@ -5,6 +5,7 @@
   setup            first-time wizard: writes config.yaml + .env, downloads voice models
   login-dashboard  open a browser once to sign in to the ambassador dashboard
   login-mail       one-time Google sign-in for a mail account set to OAuth
+  autostart on|off start HAVOC automatically when you log in to Windows
   say "text"       speak a line in Havoc's voice (or --out file.wav)
   doctor           check every component and tell you what to fix
 """
@@ -366,6 +367,15 @@ async def cmd_doctor(args: argparse.Namespace) -> None:
     except Exception:  # noqa: BLE001
         rows.append((False, "WhatsApp bridge", "not running (start.bat starts it)"))
     try:
+        from .tools.web import search
+        hits = await asyncio.to_thread(search, "RV College of Engineering", 3)
+        rows.append((bool(hits), "Web search", f"{len(hits)} results" if hits else "no engine answered"))
+    except Exception as e:  # noqa: BLE001
+        rows.append((False, "Web search", str(e)))
+    if platform.system() == "Windows":
+        link = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "HAVOC.lnk"
+        rows.append((link.exists(), "Starts with Windows", "on" if link.exists() else "run: python -m havoc autostart on"))
+    try:
         import playwright  # noqa: F401
         rows.append((True, "Playwright", "installed"))
     except ImportError:
@@ -378,6 +388,27 @@ async def cmd_doctor(args: argparse.Namespace) -> None:
 
 
 # ---------------------------------------------------------------- misc
+def cmd_autostart(args: argparse.Namespace) -> None:
+    """Start HAVOC (minimised) whenever you log in to Windows, so it's always on."""
+    if platform.system() != "Windows":
+        print("Autostart is for Windows.")
+        return
+    startup = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    link = startup / "HAVOC.lnk"
+    if args.state == "status":
+        print("on" if link.exists() else "off")
+        return
+    if args.state == "off":
+        link.unlink(missing_ok=True)
+        print("Autostart off.")
+        return
+    target = Path(__file__).resolve().parent.parent / "start.bat"
+    ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{link}');"
+          f"$s.TargetPath='{target}';$s.WorkingDirectory='{target.parent}';$s.WindowStyle=7;$s.Save()")
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
+    print(f"Autostart on: HAVOC starts minimised when you log in ({link}).")
+
+
 def cmd_login_mail(args: argparse.Namespace) -> None:
     from .connectors.google_oauth import access_token
     cfg = load_config()
@@ -428,6 +459,8 @@ def main() -> None:
     sub.add_parser("models")
     sub.add_parser("login-dashboard")
     sub.add_parser("login-mail")
+    au = sub.add_parser("autostart")
+    au.add_argument("state", choices=["on", "off", "status"])
     sub.add_parser("doctor")
     sy = sub.add_parser("say")
     sy.add_argument("text")
@@ -453,6 +486,8 @@ def main() -> None:
         cmd_setup(args)
     elif cmd == "models":
         download_models()
+    elif cmd == "autostart":
+        cmd_autostart(args)
     elif cmd == "login-mail":
         cmd_login_mail(args)
     elif cmd == "login-dashboard":

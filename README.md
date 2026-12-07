@@ -32,11 +32,42 @@ opinions about your deadlines. The name is a warning label, not a design goal.
 | Briefing | "Brief me" · a spoken morning briefing at 08:30 · alerts for program mail, new tasks, @mentions |
 | Tasks & memory | "Add a task: slides to Riya by Thursday 6pm" · "Remind me in 40 minutes" · "Remember Riya is my co-lead" |
 | PC | "Open Discord" · "Pause the music" · "System status" · "Run ipconfig" · "Lock the PC" |
+| Web | "Research the GSA report guidelines" · "What does rvce.edu.in/events say about the fest?" · "Scrape the dates and venues from <link>" · "Read this PDF: <link>" |
+| Any mail | "What's in my inbox today?" · "Mail from rvce.edu.in this week" · "Find the mail about the hackathon" |
 
 **It posts straight away.** You asked for no confirmation step on email, Discord or WhatsApp.
 PowerShell commands outside a read-only list, and shutdown/restart, still ask first, because those
 protect the PC rather than slow down posting. To get a preview before email goes out, set
 `safety.confirm_email_send: true`.
+
+## Always on
+
+HAVOC is built to run all the time and keep every connection alive:
+
+* **Starts with Windows:** `.\.venv\Scripts\python.exe -m havoc autostart on` (minimised; `off` to undo).
+* **Restarts itself:** if HAVOC crashes it's back in 10 seconds; the WhatsApp bridge restarts in 5.
+  "Quit" from the tray (or closing its window) stops it properly.
+* **Watches its connections:** every 10 minutes it checks mail, the dashboard, Discord, WhatsApp and
+  the model. If one breaks (expired dashboard sign-in, revoked App Password, WhatsApp unlinked) you get
+  an alert on the PC and the phone and a spoken heads-up, with the fix, and another when it's back.
+* **Keeps checking for you:** new GSA mail every 15 minutes, the dashboard (and the task, mission and
+  report pages it links to) every hour, WhatsApp every 2 minutes, Discord live.
+* Keep the laptop from sleeping on AC: `powercfg /change standby-timeout-ac 0`.
+
+## The web
+
+HAVOC can search, read and scrape the web, not just your accounts:
+
+* **Search** tries DuckDuckGo, then Bing, then DuckDuckGo Lite, so one engine being down doesn't stop it,
+  and re-ranks results so generic pages don't crowd out the relevant ones.
+* **Reading** is fast for normal pages; pages that need JavaScript are rendered in a real headless browser.
+  PDFs are read too. Wikipedia goes through its official API.
+* **Your logged-in pages:** anything on the GSA portal is read with your signed-in profile automatically;
+  say "use my login" for other sites you've signed in to in HAVOC's browser.
+* **Paste a link and ask about it:** HAVOC always reads that page first and answers from it.
+* **Research:** "research X" reads several sites and answers with numbered sources. It says what's missing
+  rather than guessing.
+* Sites behind bot checks (Cloudflare "Just a moment...") are reported as blocked, not scraped around.
 
 ## The apps: one brain, three ways in
 

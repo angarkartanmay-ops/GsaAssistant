@@ -48,7 +48,8 @@ OPENER_RE = re.compile(
 )
 CLOSER_RE = re.compile(
     r"\s*(\n|^|(?<=[.!?]))\s*((please )?(let me know|feel free|don'?t hesitate)[^.!?\n]*"
-    r"(anything else|questions|help|assist|further)[^.!?\n]*[.!?]?|i hope (this|that) helps[.!]?)\s*$",
+    r"(anything else|questions|help|assist|further|more (details|info|information))[^.!?\n]*[.!?]?|"
+    r"i hope (this|that) helps[.!]?)\s*$",
     re.I,
 )
 EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\U00002700-\U000027BF\U0001F000-\U0001F2FF☀-⛿]")

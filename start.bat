@@ -16,15 +16,23 @@ if errorlevel 1 (
   if errorlevel 1 start "Ollama" /min ollama serve
 )
 
-rem WhatsApp bridge in its own minimised window (shows the QR the first time).
-if exist "whatsapp-bridge\node_modules" (
-  start "HAVOC WhatsApp bridge" /min cmd /c "cd /d whatsapp-bridge && node index.js"
-) else (
+rem WhatsApp bridge in its own minimised window (shows the QR the first time); run.bat restarts it
+rem if it ever stops. Skipped if one is already running.
+tasklist /V /FI "WINDOWTITLE eq HAVOC WhatsApp bridge*" 2>nul | find /I "cmd.exe" >nul
+if errorlevel 1 if exist "whatsapp-bridge\node_modules" (
+  start "HAVOC WhatsApp bridge" /min cmd /c "whatsapp-bridge\run.bat"
+)
+if not exist "whatsapp-bridge\node_modules" (
   echo WhatsApp bridge not installed; run setup.ps1. Continuing without it.
 )
 
 :run
 ".venv\Scripts\python.exe" -m havoc run %*
-rem Exit code 3 = "restart" (after saving Connections); relaunch with the new settings.
+rem 0 = you quit HAVOC (tray > Quit): stop here.
+if not errorlevel 1 exit /b 0
+rem 3 = "Restart now" in Connections: relaunch straight away with the new settings.
 if errorlevel 3 if not errorlevel 4 goto run
-if errorlevel 1 pause
+rem Anything else is a crash: HAVOC is meant to be always on, so come back after 10 seconds.
+echo HAVOC stopped unexpectedly (code %errorlevel%). Restarting in 10 seconds; close this window to stop.
+timeout /t 10 /nobreak >nul
+goto run

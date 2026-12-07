@@ -13,6 +13,7 @@ uvicorn[standard]>=0.30
 discord.py>=2.4
 playwright>=1.47
 ddgs>=9.0
+pypdf>=4.0                # reads PDFs found on the web (program guidelines, circulars)
 google-auth-oauthlib>=1.2 # only used if an official mail account needs OAuth instead of an App Password
 python-multipart>=0.0.9   # phone uploads (photos, voice)
 # Voice

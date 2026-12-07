@@ -89,6 +89,19 @@ async def gsa_mail_digest(rt: Any, days: int = 3, unread_only: bool = False) -> 
     return f"{len(mails)} GSA mail(s), last {days} day(s):\n" + format_digest(items, mails)
 
 
+@tool("mail_digest", "Summarise ANY mail, not just GSA: the whole inbox or a Gmail search, grouped into "
+      "deadlines, actions, FYI and noise. Use for 'what's in my inbox', 'mail from RVCE this week', etc.",
+      params={"query": "Gmail search, e.g. 'in:inbox', 'from:rvce.edu.in', 'is:unread' (default: inbox)",
+              "days": "How many days back"}, group="mail")
+async def mail_digest(rt: Any, query: str = "in:inbox", days: int = 2) -> str:
+    q = f"{query or 'in:inbox'} newer_than:{max(1, days)}d"
+    mails = await blocking(rt.gmail.search, q, rt.cfg.gmail.max_results)
+    if not mails:
+        return f"Nothing matching '{query}' in the last {days} day(s)."
+    items = await classify_mails(rt, mails)
+    return f"{len(mails)} mail(s) for '{query}', last {days} day(s):\n" + format_digest(items, mails)
+
+
 @tool("search_mail", "Search Gmail with Gmail search syntax (e.g. 'from:priya subject:event newer_than:14d').",
       params={"query": "Gmail search query", "limit": "Max results"}, group="mail")
 async def search_mail(rt: Any, query: str, limit: int = 8) -> str:

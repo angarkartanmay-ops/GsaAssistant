@@ -37,17 +37,20 @@ ROUTES: dict[str, list[str]] = {
     "pc": ["open", "launch", "file", "folder", "powershell", "command", "run ", "volume", "pause",
            "play", "music", "screen", "lock", "shutdown", "restart", "cpu", "gpu", "ram", "battery",
            "system", "clipboard", "app", "notepad", "chrome", "edge", "vs code", "spotify"],
-    "web": ["search", "google", "look up", "lookup", "web", "website", "news", "http", "www", "find out"],
+    "web": ["search", "google", "look up", "lookup", "web", "website", "news", "http", "www", "find out",
+            "scrape", "research", "online", "internet", "site", ".com", ".in", ".org", "article", "pdf", "price"],
 }
 CORE_GROUPS = {"core"}
 
 # Questions about his real data must be answered from a tool, never from the model's imagination.
-ACTION_RE = re.compile(r"\b(post|send|tell|share|reply|draft|write|email|add|remind|delete|undo|open|run|"
-                       r"mark|forward|announce|schedule|remember|forget|set|create|make)\b", re.I)
+ACTION_RE = re.compile(r"\b(post|send|tell(?!\s+(?:me|us)\b)|share|reply|draft|write|email|add|remind|delete|undo|"
+                       r"open|run|mark|forward|announce|schedule|remember|forget|set|create|make)\b", re.I)
+URL_RE = re.compile(r"https?://[^\s<>\"')\]]+|\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|in|io|ai|dev|gov|co)(?:/[^\s<>\"')\]]*)?", re.I)
 GROUND_KEYS: list[tuple[str, tuple[str, ...]]] = [
     ("wa_read", ("whatsapp", "wa group", "wa gc", " gc", "group chat")),
     ("discord_read", ("discord",)),
-    ("gsa_mail_digest", ("mail", "inbox", "gmail")),
+    ("mail_digest", ("inbox",)),
+    ("gsa_mail_digest", ("mail", "gmail")),
     ("dashboard_tasks", ("dashboard", "task", "deadline", " due", "points", "engagement")),
 ]
 BRIEF_KEYS = ("brief", "catch me up", "what did i miss", "update me", "anything new", "what's new",
@@ -167,6 +170,17 @@ class Agent:
         nudged = False
         used_tools = False
         must_ground = grounding_tool(text)
+        # A link plus a question about it: read the page first, every time, and answer from it
+        # (small models otherwise run a web search and answer about something else entirely).
+        links = [u.rstrip(".,;:!?") for u in URL_RE.findall(text)][:2]
+        if links and not ACTION_RE.search(text) and self.registry.get("scrape_page"):
+            for link in links:
+                result = await self._run_tool("scrape_page", {"url": link, "question": text}, emit)
+                self.history.append({"role": "assistant", "content": "",
+                                     "tool_calls": [{"function": {"name": "scrape_page", "arguments": {"url": link}}}]})
+                self.history.append({"role": "tool", "content": result, "tool_name": "scrape_page"})
+            used_tools = True
+            must_ground = None
         for _step in range(MAX_STEPS):
             messages = [{"role": "system", "content": sys}] + self.history
             content, calls = "", []

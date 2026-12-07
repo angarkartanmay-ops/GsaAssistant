@@ -188,12 +188,24 @@ class Runtime:
         if hasattr(self.llm, "close"):
             await self.llm.close()
 
+    def _checked(self, name: str, configured: bool, fallback: str) -> dict:
+        """Configured is not the same as working: report the last real check when there is one."""
+        if not configured:
+            return {"ok": False, "detail": fallback}
+        h = self.memory.get(f"health.{name}")
+        if not h:
+            return {"ok": True, "detail": fallback}
+        import time as _time
+        ago = int((_time.time() - h["ts"]) / 60)
+        when = "just now" if ago < 1 else f"{ago} min ago"
+        return {"ok": h["ok"], "detail": (f"checked {when}" if h["ok"] else h["detail"] or "failing")}
+
     async def connector_status(self) -> dict:
         out: dict[str, Any] = {}
         h = await self.llm.health()
         out["llm"] = {"ok": h.get("ok") and h.get("model_ready"), "detail": h.get("model") or h.get("error")}
-        out["gmail"] = {"ok": self.gmail.configured, "detail": self.cfg.gmail.address or "not set"}
-        out["dashboard"] = {"ok": self.dashboard.configured, "detail": self.cfg.dashboard.url or "not set"}
+        out["gmail"] = self._checked("gmail", self.gmail.configured, self.cfg.gmail.address or "not set")
+        out["dashboard"] = self._checked("dashboard", self.dashboard.configured, self.cfg.dashboard.url or "not set")
         if self.discord.configured:
             out["discord"] = {"ok": self.discord.ready.is_set() and not self.discord.error,
                               "detail": self.discord.error or ("connected" if self.discord.ready.is_set() else "connecting")}

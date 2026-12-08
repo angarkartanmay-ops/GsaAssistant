@@ -5,6 +5,7 @@
   setup            first-time wizard: writes config.yaml + .env, downloads voice models
   login-dashboard  open a browser once to sign in to the ambassador dashboard
   login-mail       one-time Google sign-in for a mail account set to OAuth
+  login-calendar   one-time Google sign-in so Havoc can read and add to your Google Calendar
   autostart on|off start HAVOC automatically when you log in to Windows
   say "text"       speak a line in Havoc's voice (or --out file.wav)
   doctor           check every component and tell you what to fix
@@ -361,11 +362,25 @@ async def cmd_doctor(args: argparse.Namespace) -> None:
         dash_detail = cfg.dashboard.url
     rows.append((bool(cfg.dashboard.url) and prof.exists(), "Dashboard", dash_detail))
     rows.append((bool(cfg.discord.token), "Discord token", "set" if cfg.discord.token else "set DISCORD_BOT_TOKEN"))
-    try:
-        st = await rt.whatsapp.status()
-        rows.append((bool(st.get("connected")), "WhatsApp bridge", "linked" if st.get("connected") else "running, scan the QR"))
-    except Exception:  # noqa: BLE001
-        rows.append((False, "WhatsApp bridge", "not running (start.bat starts it)"))
+    if cfg.whatsapp.send_mode == "draft":
+        rows.append((True, "WhatsApp", "draft mode: messages open in WhatsApp for you to send, no bridge needed"))
+    else:
+        try:
+            st = await rt.whatsapp.status()
+            rows.append((bool(st.get("connected")), "WhatsApp bridge", "linked" if st.get("connected") else "running, scan the QR"))
+        except Exception:  # noqa: BLE001
+            rows.append((False, "WhatsApp bridge", "not running (start.bat starts it)"))
+    if rt.calendar.configured:
+        try:
+            events = await rt.calendar.agenda(1)
+            rows.append((True, "Google Calendar", f"{rt.calendar.address}: {len(events)} event(s) today"))
+        except Exception as e:  # noqa: BLE001
+            rows.append((False, "Google Calendar", str(e)))
+    else:
+        rows.append((False, "Google Calendar", "optional: calendar.enabled: true, then python -m havoc login-calendar"))
+    pending = rt.memory.scheduled_posts()
+    if pending:
+        rows.append((True, "Scheduled posts", f"{len(pending)} waiting"))
     try:
         from .tools.web import search
         hits = await asyncio.to_thread(search, "RV College of Engineering", 3)
@@ -426,6 +441,20 @@ def cmd_login_mail(args: argparse.Namespace) -> None:
         print("  saved.")
 
 
+def cmd_login_calendar(args: argparse.Namespace) -> None:
+    from .connectors.google_oauth import CALENDAR_SCOPES, access_token
+    cfg = load_config()
+    addr = cfg.calendar.address or cfg.gmail.address
+    if not addr:
+        print("Set GMAIL_ADDRESS in .env (or calendar.address in config.yaml) first.")
+        return
+    print(f"Signing in {addr} for Google Calendar (a browser window opens)...")
+    access_token(addr, cfg.gmail.oauth_client_file, interactive=True, scopes=CALENDAR_SCOPES, kind="calendar")
+    print("  saved.")
+    if not cfg.calendar.enabled:
+        print("Now set calendar.enabled: true in config.yaml (or tick it in Connections) and restart HAVOC.")
+
+
 async def cmd_login_dashboard(args: argparse.Namespace) -> None:
     from .connectors.dashboard_browser import DashboardBrowser
     cfg = load_config()
@@ -459,6 +488,7 @@ def main() -> None:
     sub.add_parser("models")
     sub.add_parser("login-dashboard")
     sub.add_parser("login-mail")
+    sub.add_parser("login-calendar")
     au = sub.add_parser("autostart")
     au.add_argument("state", choices=["on", "off", "status"])
     sub.add_parser("doctor")
@@ -490,6 +520,8 @@ def main() -> None:
         cmd_autostart(args)
     elif cmd == "login-mail":
         cmd_login_mail(args)
+    elif cmd == "login-calendar":
+        cmd_login_calendar(args)
     elif cmd == "login-dashboard":
         asyncio.run(cmd_login_dashboard(args))
     elif cmd == "doctor":

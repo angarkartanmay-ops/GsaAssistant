@@ -20,13 +20,15 @@ MAX_STEPS = 6
 
 YES_RE = re.compile(r"^\s*(yes|yeah|yea|yep|yup|y|sure|do it|send( it)?|post( it)?|go( ahead)?|"
                     r"confirm(ed)?|ok(ay)?|affirmative|proceed|ship it|approved?)\b", re.I)
-CONFIRM_VERBS = {"discord_post": "Post it", "wa_send": "Send it", "send_reply": "Send it",
+CONFIRM_VERBS = {"discord_post": "Post it", "wa_send": "Send it", "wa_message": "Send it", "announce": "Post it",
+                 "schedule_post": "Schedule it", "remove_calendar_event": "Delete it", "send_reply": "Send it",
                  "send_email": "Send it", "run_powershell": "Run it", "write_file": "Overwrite it",
                  "power_action": "Go ahead"}
 PROMISE_RE = re.compile(r"\b(i'?ll|i will|let me|i'?m going to|allow me to)\s+(now\s+)?(check|look|scan|fetch|"
                         r"pull|see|search|read|go through|find|get|open|grab|review|use|fix|do|send|draft|"
                         r"try|call|write|post|redo|correct)\b", re.I)
-DRAFT_LINK_RE = re.compile(r"https://mail\.google\.com/mail/\?\S+")
+# Links that carry a ready-to-send draft (Gmail compose, WhatsApp click-to-chat): passed on verbatim.
+DRAFT_LINK_RE = re.compile(r"https://mail\.google\.com/mail/\?\S+|https://wa\.me/\d*\?text=\S+")
 FALSE_SENT = [  # draft mode: nothing was sent, whatever a small model says
     (re.compile(r"\s+(?:and|&)\s+sent\b", re.I), ""),
     (re.compile(r"\b(draft|email|mail)\s+sent\b", re.I), r"\1 ready"),
@@ -59,7 +61,14 @@ ROUTES: dict[str, list[str]] = {
     "dashboard": ["dashboard", "portal", "webapp", "web app", "task", "points", "engagement",
                   "report", "submission", "deadline", "due", "todo", "to-do"],
     "discord": ["discord", "server", "channel", "batch", "announce"],
-    "whatsapp": ["whatsapp", "wa ", "group", "gc", "chat", "message"],
+    "whatsapp": ["whatsapp", "wa ", "group", "gc", "chat", "message", "contact", "number", "text him",
+                 "text her", "dm "],
+    "posting": ["announce", "post", "send", "everywhere", "both", "schedule", "later", "tomorrow", "tonight",
+                " at ", "queue", "cancel"],
+    "calendar": ["calendar", "agenda", "meeting", "event", "schedule", "free on", "free at", "busy",
+                 "what's on", "whats on", "session"],
+    "social": ["linkedin", "instagram", "insta", "caption", "reel", "tweet", "twitter", "hashtag",
+               "content task", "social"],
     "pc": ["open", "launch", "file", "folder", "powershell", "command", "run ", "volume", "pause",
            "play", "music", "screen", "lock", "shutdown", "restart", "cpu", "gpu", "ram", "battery",
            "system", "clipboard", "app", "notepad", "chrome", "edge", "vs code", "spotify"],
@@ -73,6 +82,8 @@ ACTION_RE = re.compile(r"\b(post|send|tell(?!\s+(?:me|us)\b)|share|reply|draft|w
                        r"open|run|mark|forward|announce|schedule|remember|forget|set|create|make)\b", re.I)
 URL_RE = re.compile(r"https?://(?:[^\s<>\"'()\[\]]|\([^\s<>\"'()]*\))+|\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|in|io|ai|dev|gov|co)(?:/[^\s<>\"')\]]*)?", re.I)
 GROUND_KEYS: list[tuple[str, tuple[str, ...]]] = [
+    ("list_scheduled_posts", ("scheduled post", "scheduled message", "queued post")),
+    ("calendar_agenda", ("calendar", "agenda", "meetings today", "am i free", "am i busy")),
     ("wa_read", ("whatsapp", "wa group", "wa gc", " gc", "group chat")),
     ("discord_read", ("discord",)),
     ("mail_digest", ("inbox",)),
@@ -101,7 +112,7 @@ def route_groups(text: str) -> Optional[set[str]]:
     groups = {g for g, kws in ROUTES.items() if any(k in low for k in kws)}
     if any(w in low for w in ("brief", "summary", "summar", "catch me up", "what did i miss", "update me",
                               "anything new", "what's new", "worry", "my day", "anything i should")):
-        groups |= {"mail", "dashboard", "discord", "whatsapp"}
+        groups |= {"mail", "dashboard", "discord", "whatsapp", "calendar"}
     if not groups:
         return None  # nothing obvious: offer every tool
     return groups | CORE_GROUPS

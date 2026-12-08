@@ -1,4 +1,5 @@
-"""Background jobs: new GSA mail, dashboard changes, WhatsApp alerts, reminders, morning briefing."""
+"""Background jobs: new GSA mail, dashboard changes, WhatsApp alerts, reminders, scheduled posts,
+morning briefing."""
 from __future__ import annotations
 
 import asyncio
@@ -21,6 +22,7 @@ class Scheduler:
     def start(self) -> None:
         self.tasks = [
             asyncio.create_task(self._every(30, self.check_reminders)),
+            asyncio.create_task(self._every(30, self.check_scheduled_posts, delay=15)),
             asyncio.create_task(self._every(self.cfg.scheduler.poll_minutes * 60, self.check_mail, delay=20)),
             asyncio.create_task(self._every(120, self.check_whatsapp, delay=40)),
             asyncio.create_task(self._every(self.cfg.dashboard.refresh_minutes * 60, self.check_dashboard, delay=90)),
@@ -41,6 +43,14 @@ class Scheduler:
         for rid, _ts, text in self.rt.memory.due_reminders():
             self.rt.memory.finish_reminder(rid)
             await self.rt.notify("Reminder", text, speak=f"{self.cfg.assistant.address_as}, a reminder: {text}")
+
+    async def check_scheduled_posts(self) -> None:
+        from .tools.posting import send_due_posts
+        for post, result in await send_due_posts(self.rt):
+            ok = not (result.startswith("ERROR") or "FAILED" in result or result.startswith("Nothing was sent"))
+            title = f"Scheduled post #{post['id']} " + ("went out" if ok else "needs you")
+            speak = None if ok else f"{self.cfg.assistant.address_as}, scheduled post {post['id']} didn't go out. Details are on screen."
+            await self.rt.notify(title, result[:400], speak=speak)
 
     def _health(self, name: str, ok: bool, detail: str = "") -> None:
         """Outcome of the last real check of a connection (read by connector_status and the watchdog)."""
@@ -109,9 +119,10 @@ class Scheduler:
         "dashboard": "Press 'Sign in on this PC' in Connections; the portal session expired.",
         "discord": "Check the bot token in Connections and that the bot is still in your server.",
         "whatsapp": "Scan the QR in Connections again (WhatsApp, Linked devices), or restart HAVOC.",
+        "calendar": "Run `python -m havoc login-calendar` again; the Google sign-in expired or was revoked.",
     }
     NAMES = {"llm": "The brain (Ollama)", "gmail": "Mail", "dashboard": "The GSA dashboard",
-             "discord": "Discord", "whatsapp": "WhatsApp"}
+             "discord": "Discord", "whatsapp": "WhatsApp", "calendar": "The calendar"}
 
     async def watchdog(self) -> None:
         """Every 10 minutes: tell Sir the moment a connection breaks, and when it's back."""

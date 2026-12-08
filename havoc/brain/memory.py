@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS seen(
 CREATE TABLE IF NOT EXISTS reminders(
   id INTEGER PRIMARY KEY, due_ts REAL, text TEXT, done INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS scheduled_posts(
+  id INTEGER PRIMARY KEY, due_ts REAL, tool TEXT, args TEXT, summary TEXT,
+  status TEXT DEFAULT 'pending', result TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS contacts(
+  name TEXT PRIMARY KEY, phone TEXT, discord TEXT, email TEXT, updated REAL);
 """
 
 
@@ -151,6 +156,51 @@ class Memory:
 
     def finish_reminder(self, rid: int) -> None:
         self._exec("UPDATE reminders SET done=1 WHERE id=?", (rid,))
+
+    # scheduled posts (Discord / WhatsApp / both, sent later by the scheduler)
+    def add_scheduled_post(self, due_ts: float, tool: str, args: dict, summary: str) -> int:
+        return int(self._exec("INSERT INTO scheduled_posts(due_ts, tool, args, summary, created) VALUES(?,?,?,?,?)",
+                              (due_ts, tool, json.dumps(args), summary, time.time())).lastrowid)
+
+    def scheduled_posts(self, status: str = "pending") -> list[dict]:
+        rows = self._all("SELECT * FROM scheduled_posts WHERE status=? ORDER BY due_ts", (status,))
+        return [{"id": r["id"], "due_ts": r["due_ts"], "tool": r["tool"], "args": json.loads(r["args"]),
+                 "summary": r["summary"], "status": r["status"], "result": r["result"]} for r in rows]
+
+    def due_scheduled_posts(self, now: float | None = None) -> list[dict]:
+        now = now or time.time()
+        return [p for p in self.scheduled_posts() if p["due_ts"] <= now]
+
+    def finish_scheduled_post(self, pid: int, status: str, result: str = "") -> bool:
+        return self._exec("UPDATE scheduled_posts SET status=?, result=? WHERE id=? AND status='pending'",
+                          (status, result[:500], pid)).rowcount > 0
+
+    def set_scheduled_post(self, pid: int, status: str, result: str = "") -> None:
+        self._exec("UPDATE scheduled_posts SET status=?, result=? WHERE id=?", (status, result[:500], pid))
+
+    # contacts (people Havoc can message: WhatsApp number, Discord name, email)
+    def save_contact(self, name: str, phone: str = "", discord: str = "", email: str = "") -> None:
+        key = name.strip().lower()
+        old = self.contact(key) or {}
+        self._exec("INSERT OR REPLACE INTO contacts(name, phone, discord, email, updated) VALUES(?,?,?,?,?)",
+                   (key, phone or old.get("phone", ""), discord or old.get("discord", ""),
+                    email or old.get("email", ""), time.time()))
+
+    def contact(self, name: str) -> Optional[dict]:
+        key = name.strip().lower()
+        rows = self._all("SELECT * FROM contacts WHERE name=?", (key,)) or \
+            self._all("SELECT * FROM contacts WHERE name LIKE ? ORDER BY length(name)", (f"%{key}%",))
+        if not rows:
+            return None
+        r = rows[0]
+        return {"name": r["name"], "phone": r["phone"] or "", "discord": r["discord"] or "", "email": r["email"] or ""}
+
+    def contacts(self) -> list[dict]:
+        return [{"name": r["name"], "phone": r["phone"] or "", "discord": r["discord"] or "", "email": r["email"] or ""}
+                for r in self._all("SELECT * FROM contacts ORDER BY name")]
+
+    def delete_contact(self, name: str) -> bool:
+        return self._exec("DELETE FROM contacts WHERE name=?", (name.strip().lower(),)).rowcount > 0
 
     # kv
     def get(self, key: str, default: Any = None) -> Any:

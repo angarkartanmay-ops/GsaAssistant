@@ -36,7 +36,9 @@ CONFIG_FIELDS: dict[str, type] = {
     "discord.guild_id": int, "discord.owner_user_id": int, "discord.owner_username": str,
     "discord.default_channel": str,
     "discord.post_as_name": str,
-    "whatsapp.group_name": str,
+    "whatsapp.group_name": str, "whatsapp.send_mode": str,
+    "calendar.enabled": bool, "calendar.address": str,
+    "social.hashtags": list,
     "voice.tts_voice": str, "voice.enabled": bool,
     "server.remote_hosts": list,
 }
@@ -145,6 +147,10 @@ def apply(payload: dict) -> list[str]:
                 raise SettingsError("Official mail sign-in must be app_password or oauth.")
             if field == "gmail.send_mode" and new not in ("draft", "smtp"):
                 raise SettingsError("Sending must be draft or smtp.")
+            if field == "whatsapp.send_mode" and new not in ("draft", "bridge"):
+                raise SettingsError("WhatsApp sending must be draft or bridge.")
+            if field == "calendar.address" and new and "@" not in new:
+                raise SettingsError("calendar.address doesn't look like an email address.")
             if _get(data, field) != new:
                 _set(data, field, new)
                 changed.append(field)

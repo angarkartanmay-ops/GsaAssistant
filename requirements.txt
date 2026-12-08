@@ -16,6 +16,7 @@ ddgs>=9.0
 pypdf>=4.0                # reads PDFs found on the web (program guidelines, circulars)
 google-auth-oauthlib>=1.2 # only used if an official mail account needs OAuth instead of an App Password
 python-multipart>=0.0.9   # phone uploads (photos, voice)
+tzdata>=2024.1 ; sys_platform == "win32"  # time zones for the calendar (Windows has no IANA database)
 # Voice
 numpy>=1.26
 sounddevice>=0.5

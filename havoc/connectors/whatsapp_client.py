@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import difflib
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -33,6 +35,26 @@ class WhatsAppError(RuntimeError):
     pass
 
 
+def normalize_phone(raw: str, country_code: str = "91") -> str:
+    """'+91 98450 12345', '098450-12345', '9845012345' -> '919845012345' (digits, with country code)."""
+    digits = re.sub(r"\D", "", raw or "")
+    if raw.strip().startswith("+"):
+        return digits
+    digits = digits.lstrip("0")
+    if len(digits) == 10 and country_code:
+        digits = country_code + digits
+    if not 8 <= len(digits) <= 15:
+        raise WhatsAppError(f"'{raw}' doesn't look like a phone number. Include the country code, e.g. +91 98450 12345.")
+    return digits
+
+
+def share_link(text: str, phone: str = "") -> str:
+    """WhatsApp's own click-to-chat link (official, no bridge). With a number it opens that chat;
+    without one WhatsApp asks which chat or group to send it to."""
+    base = f"https://wa.me/{phone}" if phone else "https://wa.me/"
+    return f"{base}?text={quote(text, safe='')}"
+
+
 class WhatsAppClient:
     def __init__(self, cfg: WhatsAppCfg, transport: Optional[httpx.AsyncBaseTransport] = None):
         self.cfg = cfg
@@ -43,7 +65,12 @@ class WhatsAppClient:
 
     @property
     def configured(self) -> bool:
-        return self.cfg.enabled
+        """Reading chats needs the bridge; in draft mode Havoc only writes messages for you to send."""
+        return self.cfg.enabled and self.cfg.send_mode != "draft"
+
+    @property
+    def draft_mode(self) -> bool:
+        return self.cfg.send_mode == "draft"
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -128,6 +155,23 @@ class WhatsAppClient:
         self.sent = self.sent[-20:]
         extra = f" with {len(files)} file{'s' if len(files) != 1 else ''}" if files else ""
         return f"Sent to {g['name']}{extra}."
+
+    async def send_to_number(self, phone: str, text: str, files: Optional[list[Path]] = None) -> str:
+        """A direct message to one person, by phone number (digits with country code)."""
+        st = await self.status()
+        if not st.get("connected"):
+            raise WhatsAppError("WhatsApp isn't linked yet. Scan the QR in Connections (WhatsApp > Linked devices).")
+        jid = f"{phone}@s.whatsapp.net"
+        files = files or []
+        if not files:
+            res = await self._post("/send", {"chat": jid, "text": text})
+            self.sent.append((jid, res.get("id")))
+        for i, f in enumerate(files):
+            res = await self._post("/send", {"chat": jid, "text": text if i == 0 else "", "file": str(f)})
+            self.sent.append((jid, res.get("id")))
+        self.sent = self.sent[-20:]
+        extra = f" with {len(files)} file{'s' if len(files) != 1 else ''}" if files else ""
+        return f"Sent to +{phone}{extra}."
 
     async def delete_last(self) -> str:
         if not self.sent:

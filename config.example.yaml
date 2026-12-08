@@ -82,6 +82,24 @@ whatsapp:
   bridge_url: http://127.0.0.1:3777
   group_name: GSA             # part of the group's name is enough
   alert_keywords: [deadline, urgent, submit, form, today, tomorrow]
+  # bridge: send from your own number via the local linked-device bridge (unofficial, small risk to the number)
+  # draft:  HAVOC writes the message and opens it with WhatsApp's own click-to-chat link; you press Send
+  send_mode: bridge
+  default_country_code: "91"  # for numbers saved without one
+
+calendar:
+  # Google Calendar via Google's official API (free). Needs the OAuth client file (README > Calendar),
+  # then `python -m havoc login-calendar` once. Events are added without guests, so nobody is emailed.
+  enabled: false
+  address: ""                 # empty = GMAIL_ADDRESS
+  calendar_id: primary
+  timezone: Asia/Kolkata
+  default_minutes: 60
+
+social:
+  # Added to LinkedIn / Instagram drafts for GSA content tasks. HAVOC only drafts; you post.
+  hashtags: ["#GoogleStudentAmbassador", "#TeamGemini"]
+  mentions: []
 
 safety:
   # You chose "send everything directly". Say "undo that" to delete the last Discord/WhatsApp post.

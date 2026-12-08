@@ -25,7 +25,12 @@ opinions about your deadlines. The name is a warning label, not a design goal.
 | Area | Say or type |
 |---|---|
 | Post your work | "Send these photos to the GSA group: today's Gemini workshop" · "Post the recap in #announcements" · "Email the report to the POC" |
-| Undo | "Undo that" deletes the last Discord or WhatsApp post for everyone. Email can't be unsent. |
+| Post everywhere | "Announce on Discord and WhatsApp: Booster session moved to 5pm" (one message, both places, each result reported) |
+| Post later | "Post this in the GSA group at 6pm" · "Announce it tomorrow 9am" · "What's scheduled?" · "Cancel scheduled post 2" |
+| One person | "WhatsApp Riya: slides by 6?" · "Riya's number is 98450 12345" (saved as a contact) · "Who can you message?" |
+| Calendar | "What's on today?" · "Am I free Friday?" · "Put the GSA session on my calendar Thursday 4pm" · "Remove that event" |
+| Content tasks | "Write a LinkedIn post about today's workshop: 60 first-years, Gemini in Docs" · "Instagram caption for the reel" (drafts only; you post) |
+| Undo | "Undo that" deletes the last Discord or WhatsApp post (group or person) for everyone. Email can't be unsent. |
 | Mail | "Summarise my GSA mail from this week" · "Draft a reply saying I'll submit Thursday" |
 | Dashboard | "What's on my dashboard?" · "How many engagements this month?" · "Mark the photo task done" |
 | Chats | "What did I miss in the GSA group?" · "Summarise the batch Discord since yesterday" |
@@ -36,6 +41,8 @@ opinions about your deadlines. The name is a warning label, not a design goal.
 | Any mail | "What's in my inbox today?" · "Mail from rvce.edu.in this week" · "Find the mail about the hackathon" |
 
 **It posts straight away.** You asked for no confirmation step on email, Discord or WhatsApp.
+Scheduled posts go out on their own at the time you set, and you get a notification (PC and phone)
+saying whether each one went out. Deleting a calendar event always asks first.
 PowerShell commands outside a read-only list, and shutdown/restart, still ask first, because those
 protect the PC rather than slow down posting. To get a preview before email goes out, set
 `safety.confirm_email_send: true`.
@@ -149,6 +156,10 @@ icon has **Start with Windows**, the data folder and the log.
 
 **From source** (for tinkering): `powershell -ExecutionPolicy Bypass -File .\setup.ps1`, then `start.bat`.
 
+**Updating:** from source, `git pull`, then `.\.venv\Scripts\pip install -r requirements.txt` and
+restart HAVOC. The app (.exe) carries its own copy of the code, so get a new one from
+**Actions → Build apps**. The phone app needs no update: it shows whatever the PC serves.
+
 ### Connect your accounts
 Open **Connections** (top right in HAVOC, on the PC). Everything is entered there and saved only on
 this PC. Passwords and tokens go into `.env` and are never shown again, not even in Connections.
@@ -160,7 +171,8 @@ Connections also works from your PIN-unlocked phone. Secrets are write-only eith
 | Official address (sends) | Pick **Open as Gmail draft** (no password: HAVOC writes the mail and opens it in that account, you press Send), or **Send directly** with an App Password / Sign in with Google |
 | GSA dashboard | Paste the URL, press **Sign in on this PC**, log in once |
 | Discord | Bot token, server ID, your username (or ID); default channel as a name, ID or channel link; then use the **Invite the bot** link it shows |
-| WhatsApp | Scan the QR in Connections from WhatsApp → Linked devices |
+| WhatsApp | **Send directly**: scan the QR in Connections from WhatsApp → Linked devices. **Open in WhatsApp**: nothing to set up |
+| Google Calendar (optional) | Turn it on, then **Sign in to Google Calendar** (needs the OAuth client file, see below) |
 | Phone | PIN + **Set up phone access** |
 
 Press **Save**, then **Restart now**. Run `python -m havoc doctor` (or look at Today → Systems) to see what's connected.
@@ -212,6 +224,44 @@ being restricted, especially with bulk or spammy sending, so keep it human-sized
 To link, scan the QR shown in the HUD or the bridge window via WhatsApp → Settings → Linked devices.
 </details>
 
+<details><summary><b>WhatsApp: send directly, or open in WhatsApp (the official route)</b></summary>
+
+WhatsApp has no official API for personal accounts or groups. The WhatsApp Business Cloud API is
+official, but it needs a separate business number and can't post in your existing groups, so it
+doesn't fit here. That leaves two ways, and you pick one in **Connections → WhatsApp → Sending**
+(`whatsapp.send_mode`):
+
+| | Send directly (`bridge`, default) | Open in WhatsApp (`draft`) |
+|---|---|---|
+| How | The linked-device bridge sends from your number | HAVOC writes the message and opens WhatsApp's own `wa.me` click-to-chat link with it filled in |
+| You press Send | No | Yes (WhatsApp asks which chat or group) |
+| Reads the GSA group, alerts, undo | Yes | No |
+| Photos and files | Yes | No: attach them yourself (HAVOC tells you which) |
+| Risk to your number | Small (unofficial, against WhatsApp's terms) | None |
+| Scheduled posts | Sent automatically | You get a notification with the ready link at that time |
+
+If the bridge is off or unlinked when you ask to send, nothing is lost: HAVOC tells you and hands
+you the ready-to-send link instead.
+
+**Messaging one person:** say their number once ("Riya's number is 98450 12345"); it's saved as a
+contact (10-digit numbers get `+91`; change `whatsapp.default_country_code` if needed). After that,
+"WhatsApp Riya: ..." works in either mode.
+</details>
+
+<details><summary><b>Google Calendar (optional)</b></summary>
+
+1. Use the same free Google Cloud project as mail OAuth (README > Mail). In **APIs & Services**,
+   enable the **Google Calendar API**, and download the *Desktop app* OAuth client as
+   `data/google_oauth_client.json` if you haven't already. Add your address as a test user.
+2. Set `calendar.enabled: true` (or turn it on in Connections), then run
+   `python -m havoc login-calendar` (or press **Sign in to Google Calendar**). Sign in once; the
+   token is saved in `data/` and refreshed automatically.
+3. Restart HAVOC. Your agenda now shows up in the morning briefing and "brief me".
+
+HAVOC only adds events to your own calendar, with no guests, so adding one never emails anybody.
+It deletes an event only after you say yes to the exact event it found.
+</details>
+
 <details><summary><b>Ambassador dashboard</b></summary>
 
 Set `dashboard.url` and run `python -m havoc login-dashboard` once. Sign in with Google, then close
@@ -248,12 +298,12 @@ tight, set `llm.model: qwen3:4b`.
 havoc/
   brain/      agent loop, persona, anti-slop (+ "Sir"), Ollama client, SQLite memory
   tools/      every capability the model can call (one @tool function each)
-  connectors/ gmail_imap (+ google_oauth), dashboard_browser, discord_bot, whatsapp_client
+  connectors/ gmail_imap (+ google_oauth), gcalendar, dashboard_browser, discord_bot, whatsapp_client
   voice/      VAD + wake word + Whisper, Kokoro TTS, the voice loop
   server/     FastAPI + WebSocket, PIN gate, Connections API, uploads, voice notes
   settings.py   Connections: config.yaml + .env (secrets write-only)
   tailscale.py  phone access
-  scheduler.py  alerts, reminders, morning briefing
+  scheduler.py  alerts, reminders, scheduled posts, morning briefing
 ui/               the interface (React + Tailwind + a procedural three.js core); builds into havoc/server/static/app
 desktop/          Electron app: HAVOC.exe (first-run setup, background brain + bridge, tray)
 android/          Kotlin app: HAVOC.apk (HUD WebView, "Hey Havoc" via Vosk, tile, shortcut)

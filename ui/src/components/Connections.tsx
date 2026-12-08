@@ -215,7 +215,7 @@ export function Connections({ onClose }: { onClose: () => void }) {
     window.setTimeout(poll, 2500);
   };
 
-  const connect = async (what: "dashboard" | "mail" | "phone") => {
+  const connect = async (what: "dashboard" | "mail" | "phone" | "calendar") => {
     setNotice(null);
     try {
       const r = await postJson<{ message: string }>(`/api/connect/${what}`, {});
@@ -339,9 +339,45 @@ export function Connections({ onClose }: { onClose: () => void }) {
                 )}
               </Group>
 
-              <Group title="WhatsApp" intro="Links as a device, like WhatsApp Web. Unofficial: keep sending human-sized.">
+              <Group title="WhatsApp" intro="Send directly from your number through a linked device, or have HAVOC write each message and open it in WhatsApp for you to send.">
                 <Field id="wag" label="GSA group name" value={f("whatsapp.group_name")} onChange={set("whatsapp.group_name")} hint="Part of the name is enough." />
-                <div className="sm:col-span-2"><WhatsAppLink /></div>
+                <Segmented
+                  label="Sending"
+                  value={f("whatsapp.send_mode") || "bridge"}
+                  onChange={set("whatsapp.send_mode")}
+                  options={[{ id: "bridge", label: "Send directly" }, { id: "draft", label: "Open in WhatsApp" }]}
+                />
+                {f("whatsapp.send_mode") === "draft" ? (
+                  <p className="text-[12.5px] leading-relaxed text-fog-500 sm:col-span-2">
+                    Uses WhatsApp's own click-to-chat links: HAVOC writes the message, WhatsApp opens with it filled in, you press Send. Nothing unofficial runs, so there's no risk to your number. HAVOC can't read the group in this mode.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-[12.5px] leading-relaxed text-fog-500 sm:col-span-2">
+                      Unofficial linked device (like WhatsApp Web). It's against WhatsApp's terms and carries a small risk of your number being restricted, so keep sending human-sized.
+                    </p>
+                    <div className="sm:col-span-2"><WhatsAppLink /></div>
+                  </>
+                )}
+              </Group>
+
+              <Group title="Google Calendar" intro="Optional. HAVOC reads your agenda for briefings and adds events you ask for. It never invites guests. Uses the same OAuth client file as mail sign-in.">
+                <Segmented label="Calendar" value={f("calendar.enabled") || "false"} onChange={set("calendar.enabled")} options={[{ id: "false", label: "Off" }, { id: "true", label: "On" }]} />
+                <Field id="calacct" label="Google account (optional)" value={f("calendar.address")} onChange={set("calendar.address")} placeholder={f("gmail.address") || "you@gmail.com"} hint="Empty = your inbox address." />
+                {f("calendar.enabled") === "true" && (
+                  <div className="flex flex-col gap-2 sm:col-span-2">
+                    <p className="text-[12.5px] leading-relaxed text-fog-500">
+                      {view.oauth_client_present ? "OAuth client found." : "First put your OAuth client JSON at data/google_oauth_client.json and enable the Google Calendar API (README, Calendar section)."} Save, then:
+                    </p>
+                    <button onClick={() => connect("calendar")} className="tactile inline-flex items-center gap-2 self-start rounded-xl border border-white/[0.08] px-3.5 py-2 text-[13.5px] hover:bg-ink-800">
+                      <GoogleLogo size={16} weight="bold" /> Sign in to Google Calendar
+                    </button>
+                  </div>
+                )}
+              </Group>
+
+              <Group title="Social drafts" intro="HAVOC drafts LinkedIn and Instagram posts for your GSA content tasks. You post them yourself.">
+                <Field id="tags" label="Hashtags you always use" value={f("social.hashtags")} onChange={set("social.hashtags")} placeholder="#GoogleStudentAmbassador, #TeamGemini" hint="Comma-separated. HAVOC adds these and never invents others." />
               </Group>
 
               <Group title="Phone" intro="Your phone reaches this PC through Tailscale; the PIN locks it if the phone is lost.">

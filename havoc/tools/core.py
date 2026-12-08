@@ -66,6 +66,16 @@ async def gather_briefing(rt: Any, hours: float = 16) -> str:
     if rt.gmail.configured:
         await section("Mail", gsa_mail_digest(rt, days=2))
     await section("Tasks", dashboard_tasks(rt, refresh=False) if rt.dashboard.configured else list_tasks_text(rt))
+    if getattr(rt, "calendar", None) is not None and rt.calendar.configured:
+        async def cal() -> str:
+            events = await rt.calendar.agenda(1)
+            rt.memory.set("health.calendar", {"ok": True, "detail": "", "ts": time.time()})
+            return ("Calendar today:\n" + "\n".join(e.line() for e in events)) if events else "Calendar today: clear."
+        await section("Calendar", cal())
+    posts = [p for p in rt.memory.scheduled_posts() if p["due_ts"] <= time.time() + 86400]
+    if posts:
+        sections.append("Scheduled posts (next 24h): " + "; ".join(
+            f"#{p['id']} {datetime.fromtimestamp(p['due_ts']):%H:%M} {p['summary']}" for p in posts))
     rem = rt.memory.upcoming_reminders(86400)
     if rem:
         sections.append("Reminders today: " + "; ".join(f"{datetime.fromtimestamp(ts):%H:%M} {t}" for _, ts, t in rem))
@@ -87,7 +97,7 @@ async def list_tasks_text(rt: Any) -> str:
     return "Tasks:\n" + ("\n".join(t.line() for t in tasks) if tasks else "none")
 
 
-@tool("daily_briefing", "Catch the user up on everything GSA: mail, dashboard tasks, reminders, "
+@tool("daily_briefing", "Catch the user up on everything GSA: mail, calendar, dashboard tasks, reminders, "
       "WhatsApp group and Discord. Use for 'brief me', 'what did I miss', 'morning update'.",
       params={"hours": "How far back to look in chats"}, group="core")
 async def daily_briefing(rt: Any, hours: float = 16) -> str:

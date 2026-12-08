@@ -16,6 +16,7 @@ from . import config as config_mod
 from .config import Config, load_config
 from .connectors.dashboard_browser import DashboardBrowser
 from .connectors.discord_bot import DiscordConnector, DMsg
+from .connectors.gcalendar import GoogleCalendar
 from .connectors.gmail_imap import GmailClient
 from .connectors.whatsapp_client import WhatsAppClient
 
@@ -58,6 +59,7 @@ class Runtime:
         self.gmail = GmailClient(self.cfg.gmail)
         self.dashboard = DashboardBrowser(self.cfg.dashboard)
         self.whatsapp = WhatsAppClient(self.cfg.whatsapp)
+        self.calendar = GoogleCalendar(self.cfg.calendar, self.cfg.gmail.address, self.cfg.gmail.oauth_client_file)
         self.discord = DiscordConnector(self.cfg.discord, on_owner_dm=self._discord_dm,
                                         on_alert=self._discord_alert, default_name=self.cfg.assistant.user_name)
         self.agent = Agent(self)
@@ -186,6 +188,7 @@ class Runtime:
             self.voice.stop()
         await self.discord.stop()
         await self.whatsapp.close()
+        await self.calendar.close()
         if hasattr(self.llm, "close"):
             await self.llm.close()
 
@@ -212,12 +215,17 @@ class Runtime:
                               "detail": self.discord.error or ("connected" if self.discord.ready.is_set() else "connecting")}
         else:
             out["discord"] = {"ok": False, "detail": "no token"}
-        try:
-            st = await self.whatsapp.status()
-            out["whatsapp"] = {"ok": st.get("connected"), "detail": "linked" if st.get("connected") else
-                               ("scan QR" if st.get("hasQr") else "connecting")}
-        except Exception:  # noqa: BLE001
-            out["whatsapp"] = {"ok": False, "detail": "bridge not running"}
+        if self.cfg.whatsapp.send_mode == "draft":
+            out["whatsapp"] = {"ok": True, "detail": "draft mode (you press Send)"}
+        else:
+            try:
+                st = await self.whatsapp.status()
+                out["whatsapp"] = {"ok": st.get("connected"), "detail": "linked" if st.get("connected") else
+                                   ("scan QR" if st.get("hasQr") else "connecting")}
+            except Exception:  # noqa: BLE001
+                out["whatsapp"] = {"ok": False, "detail": "bridge not running"}
+        out["calendar"] = self._checked("calendar", self.calendar.configured,
+                                        self.calendar.address if self.calendar.configured else "not set")
         out["voice"] = {"ok": bool(self.voice), "detail": (self.voice.stt.device if self.voice else "off")}
         return out
 

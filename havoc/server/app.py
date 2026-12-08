@@ -195,6 +195,13 @@ def create_app(rt: Any, gate: Optional[Gate] = None, on_restart: Optional[Any] =
             for addr in targets:
                 spawn(_run_login(rt, f"mail {addr}", asyncio.to_thread(
                     access_token, addr, rt.cfg.gmail.oauth_client_file, True)))
+        elif what == "calendar":
+            from ..connectors.google_oauth import CALENDAR_SCOPES, access_token
+            addr = rt.cfg.calendar.address or rt.cfg.gmail.address
+            if not addr:
+                return JSONResponse({"error": "Save your Gmail address first."}, status_code=400)
+            spawn(_run_login(rt, f"calendar {addr}", asyncio.to_thread(
+                access_token, addr, rt.cfg.gmail.oauth_client_file, True, CALENDAR_SCOPES, "calendar")))
         elif what == "phone":
             spawn(_enable_phone(rt))
             return JSONResponse({"ok": True, "message": "Setting up phone access. If Tailscale asks you to sign in, a browser window opens."})
@@ -219,6 +226,15 @@ def create_app(rt: Any, gate: Optional[Gate] = None, on_restart: Optional[Any] =
     @app.get("/api/tasks")
     async def tasks() -> JSONResponse:
         return JSONResponse([t.__dict__ for t in rt.memory.tasks()])
+
+    @app.get("/api/scheduled")
+    async def scheduled() -> JSONResponse:
+        return JSONResponse(rt.memory.scheduled_posts())
+
+    @app.delete("/api/scheduled/{pid}")
+    async def unschedule(pid: int) -> JSONResponse:
+        ok = rt.memory.finish_scheduled_post(pid, "cancelled")
+        return JSONResponse({"ok": ok}, status_code=200 if ok else 404)
 
     @app.get("/api/whatsapp/qr")
     async def wa_qr() -> JSONResponse:

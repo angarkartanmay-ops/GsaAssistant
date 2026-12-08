@@ -133,6 +133,28 @@ class WhatsAppCfg(BaseModel):
     bridge_token: str = ""  # filled from WA_BRIDGE_TOKEN
     group_name: str = "GSA"
     alert_keywords: list[str] = ["deadline", "urgent", "submit", "form", "today", "tomorrow"]
+    # "bridge": HAVOC sends from your own number through the local linked-device bridge (unofficial,
+    # small risk of the number being restricted). "draft": HAVOC writes the message and opens it in
+    # WhatsApp with WhatsApp's own click-to-chat link; you press Send. No bridge, no ToS risk.
+    send_mode: str = "bridge"
+    default_country_code: str = "91"  # for numbers saved without one (India)
+
+
+class CalendarCfg(BaseModel):
+    # Google Calendar through Google's official API (free). Off until you sign in once with
+    # `python -m havoc login-calendar` (uses the same OAuth client file as mail OAuth).
+    enabled: bool = False
+    address: str = ""  # Google account whose calendar to use; empty = GMAIL_ADDRESS
+    calendar_id: str = "primary"
+    timezone: str = "Asia/Kolkata"
+    default_minutes: int = 60  # length of a new event when you don't say
+
+
+class SocialCfg(BaseModel):
+    # Hashtags and handles you use on GSA content posts. Havoc adds these to LinkedIn/Instagram
+    # drafts; it never invents others. It drafts only: you post to LinkedIn/Instagram yourself.
+    hashtags: list[str] = []
+    mentions: list[str] = []
 
 
 class SafetyCfg(BaseModel):
@@ -172,6 +194,8 @@ class Config(BaseModel):
     dashboard: DashboardCfg = Field(default_factory=DashboardCfg)
     discord: DiscordCfg = Field(default_factory=DiscordCfg)
     whatsapp: WhatsAppCfg = Field(default_factory=WhatsAppCfg)
+    calendar: CalendarCfg = Field(default_factory=CalendarCfg)
+    social: SocialCfg = Field(default_factory=SocialCfg)
     safety: SafetyCfg = Field(default_factory=SafetyCfg)
     scheduler: SchedulerCfg = Field(default_factory=SchedulerCfg)
     server: ServerCfg = Field(default_factory=ServerCfg)

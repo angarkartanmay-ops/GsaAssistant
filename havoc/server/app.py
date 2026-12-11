@@ -68,9 +68,20 @@ def create_app(rt: Any, gate: Optional[Gate] = None, on_restart: Optional[Any] =
         background.add(t)
         t.add_done_callback(background.discard)
 
+    def same_site(headers: Any) -> bool:
+        """Browsers send Origin on cross-site requests. Only HAVOC's own pages may change anything:
+        otherwise any web page you visit could post to 127.0.0.1 and drive the assistant."""
+        origin = headers.get("origin", "")
+        if not origin:
+            return True  # not a browser (the phone's wake-word service, scripts on this PC)
+        netloc = urlparse(origin).netloc
+        return netloc == headers.get("host", "") or (_forwarded(headers) and gate.is_allowed_remote(netloc))
+
     @app.middleware("http")
     async def guard(request: Request, call_next):  # noqa: ANN001, ANN202
         path = request.url.path
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not same_site(request.headers):
+            return JSONResponse({"error": "Forbidden: request from another site."}, status_code=403)
         verdict = gate.check(request.headers.get("host", ""), request.cookies.get(COOKIE), _forwarded(request.headers))
         if verdict == "forbidden" and not (path.startswith("/static/") and gate.is_allowed_remote(request.headers.get("host", ""))):
             msg = "Remote access is off: set a PIN (HAVOC_PIN in .env)." if not rt.cfg.server.pin else "Forbidden."
@@ -294,8 +305,7 @@ def create_app(rt: Any, gate: Optional[Gate] = None, on_restart: Optional[Any] =
             await sock.close(code=4401)
             return
         # Same-origin only: stops other websites open in a browser from driving the assistant.
-        origin = urlparse(sock.headers.get("origin", "")).netloc
-        if origin and origin != host and not gate.is_allowed_remote(origin):
+        if not same_site(sock.headers):
             await sock.close(code=4403)
             return
         local = gate.is_local(host) and not fwd

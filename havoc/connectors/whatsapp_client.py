@@ -108,10 +108,13 @@ class WhatsAppClient:
         if exact:
             return exact[0]
         contains = [g for g in groups if g["name"] and name in g["name"].lower()]
-        if contains:
+        if len(contains) == 1:
             return contains[0]
+        if contains:
+            raise WhatsAppError(f"'{name}' matches several groups: {', '.join(g['name'] for g in contains[:10])}. "
+                                "Say which one, or put its full name in whatsapp.group_name (Connections).")
         names = {g["name"].lower(): g for g in groups if g["name"]}
-        close = difflib.get_close_matches(name, list(names), n=1, cutoff=0.5)
+        close = difflib.get_close_matches(name, list(names), n=1, cutoff=0.75)
         if close:
             return names[close[0]]
         raise WhatsAppError(f"No group like '{name}'. Groups: {', '.join(g['name'] for g in groups[:25])}")

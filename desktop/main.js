@@ -95,7 +95,8 @@ function ensureOllama() {
   });
 }
 
-function waitForBrain(timeoutMs = 180000) {
+// Generous: a first start that still has to fetch speech models can take a long while.
+function waitForBrain(timeoutMs = 30 * 60 * 1000) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const ping = () => {
@@ -117,6 +118,14 @@ function runSetup() {
       icon: path.join(__dirname, "icon.png"), title: "Setting up HAVOC",
       webPreferences: { preload: path.join(__dirname, "preload.js") },
     });
+    // destroy() fires "closed" immediately, so settle the result before destroying the window.
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+      if (!setup.isDestroyed()) setup.destroy();
+    };
     setup.loadFile(path.join(__dirname, "setup.html"));
     setup.webContents.once("did-finish-load", () => {
       const script = path.join(BACKEND, "setup-backend.ps1");
@@ -129,7 +138,7 @@ function runSetup() {
         log("setup exited", code);
         if (code === 0 && fs.existsSync(PYTHON)) {
           send("Done. Starting HAVOC...");
-          setTimeout(() => (setup.destroy(), resolve(true)), 1200);
+          setTimeout(() => finish(true), 1200);
         } else {
           send(`Setup stopped (code ${code}). Fix the line marked with ! above, then press Retry.`);
           if (!setup.isDestroyed()) setup.webContents.send("setup-failed");
@@ -138,10 +147,11 @@ function runSetup() {
     });
     ipcMain.removeHandler("setup-retry");
     ipcMain.handle("setup-retry", () => {
+      settled = true;
+      runSetup().then(resolve); // open the new window first, then drop this one
       setup.destroy();
-      runSetup().then(resolve);
     });
-    setup.on("closed", () => resolve(false));
+    setup.on("closed", () => finish(false));
   });
 }
 

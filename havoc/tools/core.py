@@ -1,6 +1,7 @@
 """Memory, reminders and the daily briefing."""
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -25,8 +26,44 @@ async def forget(rt: Any, what: str) -> str:
     return f"Forgot {n} fact(s)." if n else "Nothing matched."
 
 
+_CLOCK = re.compile(r"\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b|\bnoon\b|\bmidnight\b", re.I)
+_RELATIVE = re.compile(r"\bin\s+(?:\d+|an?|half)\b|\b(?:from now|later|ago)\b", re.I)
+_EVENING = re.compile(r"\b(?:this\s+|in the\s+)?(evening|afternoon|tonight|night)\b", re.I)
+_BARE_HOUR = re.compile(r"(\bat\s+|\b(?:today|tomorrow|tonight|morning|afternoon|evening|night|\w+day)\s+)(\d{1,2})(?![\d:]|\s*[ap]\.?m\b|\s*(?:st|nd|rd|th|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*)", re.I)
+
+
+def _normalise_when(when: str) -> str:
+    """Fix the phrasings dateparser gets wrong: "tomorrow at 9" (kept the current minutes) and
+    "6:30 this evening" (read as 6:30 in the morning)."""
+    text = when.strip()
+    morning = "morning" in text.lower()
+
+    def clock(m: re.Match) -> str:
+        hour = int(m.group(2))
+        if 1 <= hour <= 6 and not morning:  # "at 6" for a post or reminder means the evening
+            hour += 12
+        return f"{m.group(1)}{hour}:00"
+
+    text = _BARE_HOUR.sub(clock, text)
+    evening = _EVENING.search(text)
+    if evening:
+        def pm(m: re.Match) -> str:
+            hour = int(m.group(1))
+            return f"{hour + 12 if 1 <= hour < 12 else hour}:{m.group(2)}"
+        text = re.sub(r"\b(\d{1,2}):(\d{2})\b(?!\s*[ap]\.?m)", pm, text)
+        if _CLOCK.search(text):
+            word = "today" if evening.group(1).lower() == "tonight" else ""
+            text = _EVENING.sub(word, text, count=1).strip()
+    return text
+
+
 def parse_when(when: str) -> datetime | None:
-    return dateparser.parse(when, settings={"PREFER_DATES_FROM": "future", "RETURN_AS_TIMEZONE_AWARE": False})
+    text = _normalise_when(when)
+    dt = dateparser.parse(text, settings={"PREFER_DATES_FROM": "future", "RETURN_AS_TIMEZONE_AWARE": False})
+    # A day with no time ("next monday") means that morning, not midnight.
+    if dt and (dt.hour, dt.minute) == (0, 0) and not _CLOCK.search(text) and not _RELATIVE.search(text):
+        dt = dt.replace(hour=9)
+    return dt
 
 
 @tool("remind_me", "Set a reminder. Havoc will speak and notify at that time.",

@@ -142,7 +142,11 @@ async function connect() {
       state.connected = false;
       const code = u.lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
-        console.log('WhatsApp logged this device out. Delete data/whatsapp/auth and restart to re-link.');
+        // The old keys are dead: drop them and reconnect, which puts a fresh QR in Connections.
+        console.log('WhatsApp logged this device out. Scan the new QR to link it again.');
+        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+        fs.mkdirSync(AUTH_DIR, { recursive: true });
+        setTimeout(() => connect().catch((e) => logger.error(e)), 2000);
         return;
       }
       const delay = Math.min(30000, 1000 * 2 ** state.retries++);
@@ -215,7 +219,15 @@ export function filterMessages(st, groups, { chat, since = 0, limit = 200 }) {
   return out.slice(-limit);
 }
 
-const server = http.createServer(async (req, res) => {
+// Only programs on this PC may talk to the bridge, never a web page: browsers send Origin on
+// cross-site requests, and a DNS-rebinding page arrives with its own Host.
+export function fromWebPage(headers) {
+  const host = String(headers.host || '').replace(/:\d+$/, '');
+  return Boolean(headers.origin) || !['127.0.0.1', 'localhost', '[::1]'].includes(host);
+}
+
+export const server = http.createServer(async (req, res) => {
+  if (fromWebPage(req.headers)) return send(res, 403, { error: 'forbidden' });
   const url = new URL(req.url, `http://${HOST}`);
   if (TOKEN && req.headers['x-bridge-token'] !== TOKEN && url.pathname !== '/health') {
     return send(res, 401, { error: 'bad token' });

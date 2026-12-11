@@ -262,7 +262,7 @@ async def test_whatsapp_client_sends_files_and_deletes():
     c = WhatsAppClient(WhatsAppCfg(group_name="gsa"), transport=httpx.MockTransport(handler))
     out = await c.send(None, "Recap pics", [Path("/x/inbox/1_a.jpg"), Path("/x/inbox/2_b.jpg")])
     assert out == "Sent to GSA Batch with 2 files."
-    assert posts[0] == ("/send", {"chat": "1@g.us", "text": "Recap pics", "file": "/x/inbox/1_a.jpg"})
+    assert posts[0] == ("/send", {"chat": "1@g.us", "text": "Recap pics", "file": str(Path("/x/inbox/1_a.jpg"))})
     assert posts[1][1]["text"] == ""  # caption only on the first file
     await c.delete_last()
     assert posts[-1] == ("/delete", {"chat": "1@g.us", "id": "m2"})

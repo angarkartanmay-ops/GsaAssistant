@@ -55,6 +55,11 @@ class TTS:
         self._kokoro = None
         self._style = None
         self._lock = threading.Lock()
+        # One thread on the speakers at a time: a second sd.play() frees the stream the first one is
+        # still waiting on, which crashes the whole process (access violation).
+        self._output = threading.Lock()
+        self._ticket = 0
+        self._ticket_lock = threading.Lock()
         self.stop_event = threading.Event()
         self.speaking = False
 
@@ -99,9 +104,20 @@ class TTS:
 
     def speak(self, text: str, on_level: Optional[Callable[[float], None]] = None,
               device: Optional[str | int] = None) -> bool:
-        """Speak blocking, sentence by sentence. Returns False if interrupted."""
+        """Speak blocking, sentence by sentence. Returns False if interrupted. The newest reply wins:
+        it cuts off whatever is being said and anything still queued."""
+        with self._ticket_lock:
+            self._ticket += 1
+            ticket = self._ticket
+            self.stop_event.set()
+        with self._output:
+            if ticket != self._ticket:
+                return False
+            self.stop_event.clear()
+            return self._speak(text, on_level, device)
+
+    def _speak(self, text: str, on_level, device) -> bool:  # noqa: ANN001
         import sounddevice as sd
-        self.stop_event.clear()
         self.speaking = True
         sentences = split_sentences(text[: self.cfg.max_spoken_chars])
         try:
@@ -148,5 +164,6 @@ class TTS:
 
     def play_raw(self, audio: np.ndarray, sr: int, device: Optional[str | int] = None) -> None:
         import sounddevice as sd
-        sd.play(audio, sr, device=device)
-        sd.wait()
+        with self._output:
+            sd.play(audio, sr, device=device)
+            sd.wait()

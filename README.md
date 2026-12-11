@@ -47,6 +47,12 @@ PowerShell commands outside a read-only list, and shutdown/restart, still ask fi
 protect the PC rather than slow down posting. To get a preview before email goes out, set
 `safety.confirm_email_send: true`.
 
+Because nothing waits for you, HAVOC stops and asks instead of guessing in these cases:
+* A confirmation runs only on a plain "yes". "Yes, but change the time" is a change, not a yes.
+* An email address it has never seen (not in your words, contacts, notes or mail) isn't mailed.
+* "WhatsApp Sam" doesn't pick "Samir", and a group name that matches two groups is queried.
+* A scheduled post more than 3 hours late (the PC was off) is held and shown to you, not sent.
+
 ## Always on
 
 HAVOC is built to run all the time and keep every connection alive:

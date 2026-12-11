@@ -217,6 +217,23 @@ def _addresses(field: str) -> str:
     return ",".join(EMAIL_RE.findall(field or ""))
 
 
+def _address_set(*fields: str) -> set[str]:
+    return {a.lower() for f in fields for a in EMAIL_RE.findall(f or "")}
+
+
+def _known_addresses(rt: Any) -> set[str]:
+    """Addresses with a real source: contacts, things he told Havoc, the knowledge notes, recent
+    chat and mail it has read."""
+    from ..brain.persona import _knowledge_snippets
+    texts = [c["email"] for c in rt.memory.contacts()]
+    texts += rt.memory.facts()
+    texts += [m["content"] for m in rt.memory.recent_messages(60) if m["role"] == "user"]
+    texts += [_knowledge_snippets(20000), rt.gmail.cfg.address, rt.gmail.cfg.official_address]
+    for m in rt.gmail.cache.values():
+        texts += [m.sender, m.to, m.body]
+    return _address_set(*texts)
+
+
 @tool("send_email", "Write a NEW email (announcements, mails to students, anything not a reply). From the user's "
       "official address; in draft mode it's only drafted and opened in Gmail for him to send. "
       "For mails to many students, put the addresses in bcc so nobody sees everyone else's address.",
@@ -232,11 +249,18 @@ async def send_email(rt: Any, to: str, subject: str, body: str, cc: str = "", bc
     # He named the addresses himself: use exactly those. Small models drop them or invent
     # look-alikes ("rvce.students@..." for "students@...").
     asked = getattr(rt, "current_request", "") or ""
-    given = set(_addresses(asked).split(",")) - {""}
-    used = set(",".join(x for x in (to, cc, bcc) if x).split(",")) - {""}
-    if given and (not used or not used <= given):
+    given = _address_set(asked)
+    known = given | _known_addresses(rt)
+    used = _address_set(to, cc, bcc)
+    if given and (not used or not used <= known):
         found = ",".join(sorted(given))
         to, cc, bcc = ("", "", found) if re.search(r"\bbcc\b", asked, re.I) else (found, "", "")
+        used = given
+    unknown = used - known
+    if unknown and not draft_mode(rt):
+        # Email can't be unsent: an address nobody ever gave us is a guess, so ask.
+        return (f"Nothing was sent: I haven't seen {', '.join(sorted(unknown))} anywhere, so it may be made up. "
+                "Ask the user to confirm the address (or give it), then send again.")
     if not (to or bcc) and not draft_mode(rt):
         return "No email address to send to. Ask the user who it's for."
     files = resolve_attachments(attachments)

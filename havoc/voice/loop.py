@@ -16,6 +16,7 @@ from typing import Any, Optional
 import numpy as np
 
 from ..brain.antislop import for_speech
+from .acks import AckDeck
 from .fx import chime
 from .stt import STT
 from .tts import TTS
@@ -36,6 +37,7 @@ class VoiceLoop:
         self.stt = STT(self.cfg.stt_model, self.cfg.stt_device,
                        prompt=f"{rt.cfg.assistant.spoken_name}, GSA, Gemini, Discord, WhatsApp, dashboard.")
         self.wake_stt = STT(self.cfg.wake_model, "cpu", prompt=", ".join(names))
+        self.acks = AckDeck(rt.cfg.assistant.sass)
         self.frames: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=400)
         self.state = "idle"
         self.awake_until = 0.0
@@ -104,6 +106,11 @@ class VoiceLoop:
             threading.Thread(target=self.tts.play_raw, args=(chime(24000, True), 24000, self.cfg.output_device),
                              daemon=True).start()
 
+    def _greet(self) -> None:
+        """Bare wake word: say a different short line each time, then listen."""
+        self.say(self.acks.next(self.rt.cfg.assistant.address_as))
+        self._wake(play=False)
+
     # ---------- main loop ----------
     def _run(self) -> None:
         seg = Segmenter(make_vad(), self.cfg.vad_threshold, self.cfg.silence_ms)
@@ -142,7 +149,7 @@ class VoiceLoop:
             if not woke:
                 return
             if len(rest.split()) < 2:
-                self._wake(play=True)  # "Havoc." -> chime, then listen
+                self._greet()  # "Havoc." -> a quick spoken line, then listen
                 return
             full = self.stt.transcribe(audio)
             _, command = match_wake(full, self.rt.cfg.assistant.wake_words)
@@ -174,7 +181,8 @@ class VoiceLoop:
         except Exception as e:  # noqa: BLE001
             log.error("TTS failed: %s", e)
         finally:
-            self._set_state("idle")
+            if self.state == "speaking":  # trigger() may have cut us off and started listening
+                self._set_state("idle")
 
     # ---------- events ----------
     def _set_state(self, state: str) -> None:

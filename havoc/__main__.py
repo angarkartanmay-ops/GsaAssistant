@@ -188,7 +188,12 @@ def download_models() -> None:
                         print(f"\r    {done * 100 // total}%", end="", flush=True)
         tmp.replace(dest)
         print()
-    print("  Whisper models download automatically on first use.")
+    # Without this, the first launch sits for many minutes fetching ~600 MB before the HUD answers.
+    from faster_whisper import download_model
+    voice = load_config().voice
+    for name in dict.fromkeys((voice.stt_model, voice.wake_model)):
+        print(f"  speech recognition model {name} ...", flush=True)
+        download_model(name, cache_dir=str(MODELS_DIR / "whisper"))
 
 
 def ask(prompt: str, default: str = "", secret: bool = False) -> str:

@@ -18,8 +18,10 @@ log = logging.getLogger("havoc.agent")
 Emit = Callable[[dict], Awaitable[None]]
 MAX_STEPS = 6
 
-YES_RE = re.compile(r"^\s*(yes|yeah|yea|yep|yup|y|sure|do it|send( it)?|post( it)?|go( ahead)?|"
-                    r"confirm(ed)?|ok(ay)?|affirmative|proceed|ship it|approved?)\b", re.I)
+# The whole message must be a yes. "ok but change the time" or "send it to Riya instead" is not one.
+_YES = (r"(?:yes|yeah|yea|yep|yup|y|sure|ok(?:ay)?|confirm(?:ed)?|affirmative|proceed|approved?|ship it|"
+        r"do it|go(?: ahead)?|(?:send|post|run|delete|schedule|overwrite)(?: (?:it|that|this))?)")
+YES_RE = re.compile(rf"^\s*{_YES}(?:[\s,.!]+(?:{_YES}|please|sir|havoc|now|thanks))*[\s.!]*$", re.I)
 CONFIRM_VERBS = {"discord_post": "Post it", "wa_send": "Send it", "wa_message": "Send it", "announce": "Post it",
                  "schedule_post": "Schedule it", "remove_calendar_event": "Delete it", "send_reply": "Send it",
                  "send_email": "Send it", "run_powershell": "Run it", "write_file": "Overwrite it",
@@ -267,7 +269,7 @@ class Agent:
                 # Deterministic question: the user must approve exactly this text, and small
                 # models tend to paraphrase or echo internal instructions.
                 verb = CONFIRM_VERBS.get(self.pending.tool, "Do it")
-                q = f"Ready when you are:\n\n{self.pending.preview}\n\n{verb}? Say yes, or tell me what to change."
+                q = f"Ready when you are, {self.rt.cfg.assistant.address_as}:\n\n{self.pending.preview}\n\n{verb}? Say yes, or tell me what to change."
                 self.history.append({"role": "assistant", "content": q})
                 return q
         return "I went in circles on that one. Rephrase it and I'll try being slightly less clever."

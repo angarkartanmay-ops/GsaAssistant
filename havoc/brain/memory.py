@@ -96,6 +96,8 @@ class Memory:
         self._exec("INSERT OR IGNORE INTO facts(ts, text) VALUES(?,?)", (time.time(), text.strip()))
 
     def forget(self, query: str) -> int:
+        if not query.strip():
+            return 0  # "%%" would match, and delete, everything
         cur = self._exec("DELETE FROM facts WHERE text LIKE ?", (f"%{query}%",))
         return cur.rowcount
 
@@ -181,19 +183,23 @@ class Memory:
     # contacts (people Havoc can message: WhatsApp number, Discord name, email)
     def save_contact(self, name: str, phone: str = "", discord: str = "", email: str = "") -> None:
         key = name.strip().lower()
-        old = self.contact(key) or {}
+        old = next((c for c in self.contacts() if c["name"] == key), {})  # exact: never borrow a number
         self._exec("INSERT OR REPLACE INTO contacts(name, phone, discord, email, updated) VALUES(?,?,?,?,?)",
                    (key, phone or old.get("phone", ""), discord or old.get("discord", ""),
                     email or old.get("email", ""), time.time()))
 
     def contact(self, name: str) -> Optional[dict]:
+        """Exact name, else the ONE contact whose name contains these whole words ("riya" finds
+        "riya sharma"; "sam" doesn't find "samir"). Two candidates: None, so Havoc asks."""
         key = name.strip().lower()
-        rows = self._all("SELECT * FROM contacts WHERE name=?", (key,)) or \
-            self._all("SELECT * FROM contacts WHERE name LIKE ? ORDER BY length(name)", (f"%{key}%",))
-        if not rows:
+        if not key:
             return None
-        r = rows[0]
-        return {"name": r["name"], "phone": r["phone"] or "", "discord": r["discord"] or "", "email": r["email"] or ""}
+        people = self.contacts()
+        exact = [c for c in people if c["name"] == key]
+        if exact:
+            return exact[0]
+        hits = [c for c in people if set(key.split()) <= set(c["name"].split())]
+        return hits[0] if len(hits) == 1 else None
 
     def contacts(self) -> list[dict]:
         return [{"name": r["name"], "phone": r["phone"] or "", "discord": r["discord"] or "", "email": r["email"] or ""}

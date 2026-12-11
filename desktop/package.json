@@ -59,6 +59,10 @@
         ]
       },
       {
+        "from": "../releases/HAVOC.apk",
+        "to": "backend/releases/HAVOC.apk"
+      },
+      {
         "from": "setup-backend.ps1",
         "to": "backend/setup-backend.ps1"
       },

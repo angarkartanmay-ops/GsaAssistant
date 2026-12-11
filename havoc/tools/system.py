@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 import webbrowser
@@ -34,6 +35,11 @@ WEB_ALIASES = {
 }
 
 
+def _launch(target: str) -> None:
+    """Start an app, file association or URI on Windows without going through cmd.exe."""
+    os.startfile(shutil.which(target) or target)  # type: ignore[attr-defined]
+
+
 @tool("open_app", "Open an app or website by name (chrome, discord, whatsapp, vscode, spotify, gmail, drive...).",
       params={"name": "App or site name"}, group="pc")
 async def open_app(rt: Any, name: str) -> str:
@@ -45,9 +51,13 @@ async def open_app(rt: Any, name: str) -> str:
         webbrowser.open(rt.cfg.dashboard.url)
         return "Opened the ambassador dashboard."
     target = APP_ALIASES.get(key, name.strip())
+    if key not in APP_ALIASES and not re.fullmatch(r"[\w .+()-]+", target):
+        return f"Can't open '{name}': give me an app name, not a path or a command."
     if IS_WIN:
-        subprocess.Popen(["cmd", "/c", "start", "", target], shell=False,
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            _launch(target)
+        except OSError:
+            return f"Can't find an app called '{name}' on this machine."
     else:
         exe = shutil.which(target)
         if not exe:
@@ -107,13 +117,43 @@ def _exists(rt: Any, path: str) -> bool:
         return False
 
 
+# What may follow a pipe without asking: filters and formatters that only shape output.
+PIPE_FILTERS = {"select", "select-object", "sort", "sort-object", "measure", "measure-object", "group",
+                "group-object", "format-table", "format-list", "format-wide", "ft", "fl", "fw", "findstr",
+                "select-string", "where-object", "where", "?", "out-string", "convertto-json", "convertto-csv"}
+# Anything that can chain, nest, redirect or expand: never run unasked.
+SHELL_SYNTAX = re.compile(r"[;&<>`$(){}@\r\n]")
+
+
 def shell_needs_confirm(rt: Any, command: str = "", **_: Any) -> bool:
+    """True unless every part of the command is on the read-only list."""
     if not rt.cfg.safety.confirm_shell:
         return False
-    first = command.strip().split("|")[0].strip()
-    if any(c in command for c in (";", "&&", "||", ">", "`", "$(")):
+    command = command.strip()
+    if not command or SHELL_SYNTAX.search(command) or "env:" in command.lower() or "||" in command:
         return True
-    return not any(first.lower().startswith(a.lower()) for a in rt.cfg.safety.shell_allowlist)
+    allowed = [a.lower() for a in rt.cfg.safety.shell_allowlist]
+    for i, segment in enumerate(command.split("|")):
+        words = segment.strip().lower().split()
+        if not words:
+            return True
+        head = words[0].removesuffix(".exe")
+        if i and head in PIPE_FILTERS:
+            continue
+        # "Get-" style entries are prefixes; everything else must be the whole command name.
+        if not any(head.startswith(a) if a.endswith("-") else head == a for a in allowed):
+            return True
+        if head == "ipconfig" and any(w.startswith(("/release", "/renew", "/flush", "/set", "/register"))
+                                      for w in words[1:]):
+            return True
+    return False
+
+
+def shell_env() -> dict[str, str]:
+    """The environment for commands the model runs: everything except HAVOC's secrets."""
+    from ..settings import SECRETS
+    hidden = {v.upper() for v in SECRETS.values()} | {"WA_BRIDGE_TOKEN"}
+    return {k: v for k, v in os.environ.items() if k.upper() not in hidden}
 
 
 def _run_shell(command: str, timeout: int = 60) -> str:
@@ -122,7 +162,7 @@ def _run_shell(command: str, timeout: int = 60) -> str:
     else:
         argv = ["bash", "-lc", command]
     try:
-        cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+        cp = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=shell_env(),
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WIN else 0)
     except subprocess.TimeoutExpired:
         return f"Timed out after {timeout}s."

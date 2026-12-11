@@ -85,8 +85,9 @@ class Scheduler:
             group = await self.rt.whatsapp.find_group()
         except Exception:  # noqa: BLE001
             return
+        checked_at = time.time()  # before the read, so nothing arriving during it is skipped
         msgs = await self.rt.whatsapp.all_new(since)
-        self.rt.memory.set("wa_alert_since", time.time())
+        self.rt.memory.set("wa_alert_since", checked_at)
         user = self.cfg.assistant.user_name.lower()
         for m in msgs:
             if m.chat != group["id"] or m.from_me:
@@ -151,7 +152,7 @@ class Scheduler:
         self.rt.memory.set("briefed_on", today)
         if datetime.now().hour >= 13:
             return  # PC turned on late: no "morning" briefing at 9pm. Ask for one any time instead.
-        reply =await self.rt.ask("Give me my morning GSA briefing.", channel="voice" if self.rt.voice else "text")
+        reply = await self.rt.ask("Give me my morning GSA briefing.", channel="voice" if self.rt.voice else "text")
         await self.rt.notify("Morning briefing", reply[:250])
         if self.rt.voice:
             await asyncio.to_thread(self.rt.voice.say, reply)

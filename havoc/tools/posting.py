@@ -146,12 +146,23 @@ async def cancel_scheduled_post(rt: Any, post: str) -> str:
     return f"No pending scheduled post #{num}."
 
 
+LATE_LIMIT_S = 3 * 3600  # PC was off for longer than this: ask instead of posting old news
+
+
 async def send_due_posts(rt: Any, now: Optional[float] = None) -> list[tuple[dict, str]]:
     """Called by the scheduler: send every post whose time has come. Returns (post, result) pairs."""
     done: list[tuple[dict, str]] = []
     for p in rt.memory.due_scheduled_posts(now):
         if not rt.memory.finish_scheduled_post(p["id"], "sending"):
             continue  # cancelled or picked up elsewhere in the meantime
+        late = (now or time.time()) - p["due_ts"]
+        if late > LATE_LIMIT_S:
+            due = datetime.fromtimestamp(p["due_ts"])
+            result = (f"Nothing was sent: this was due {due:%a %d %b %H:%M} but HAVOC wasn't running then. "
+                      f"Ask me to post it if it's still current: {p['args'].get('message', '')}")
+            rt.memory.set_scheduled_post(p["id"], "missed", result)
+            done.append((p, result))
+            continue
         prev = getattr(rt, "current_channel", "text")
         rt.current_channel = "scheduled"  # no browser windows popping up for a timed send
         try:

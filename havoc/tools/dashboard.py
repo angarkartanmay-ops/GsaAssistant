@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import re
 import time
+from datetime import datetime
 from typing import Any
 
 import dateparser
@@ -34,22 +36,81 @@ async def extract_tasks(rt: Any, page_text: str) -> dict:
     return {"tasks": tasks, "stats": data.get("stats")}
 
 
+TASK_PAGE = re.compile(r"Back to Tasks\s*\n+(?P<title>[^\n]+)\n+(?P<kind>Mandatory|Booster) Task\s*(?P<rest>.*)",
+                       re.S | re.I)
+MY_SCORE = re.compile(r"(?P<score>[\d,]+)\s*\n+\s*TOTAL SCORE\s*\n+\s*#(?P<rank>[\d,]+)\s*Nat", re.I)
+DEADLINE = re.compile(r"(?:last date|deadline|due)[^:\n]*:\s*(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+,?\s+\d{4})", re.I)
+
+
+def parse_portal(dumps: list) -> dict | None:
+    """The GSA portal has fixed page layouts, so read them exactly instead of asking the model, which
+    reported the leaderboard's top score as yours. None for any other kind of dashboard."""
+    tasks, stats = [], None
+    for d in dumps:
+        score = MY_SCORE.search(d.text)
+        if score:
+            stats = f"Your total score: {score['score']} pts, national rank #{score['rank']}"
+        m = TASK_PAGE.search(d.text)
+        if not m:
+            continue
+        points = re.search(r"(up to\s+)?([\d,]+)\s*points", m["rest"], re.I)
+        due = DEADLINE.search(m["rest"])
+        when = dateparser.parse(due.group(1)) if due else None
+        detail = m["rest"].split("Submission Forms")[0].split("Maximum Points")[0]
+        detail = re.sub(r"(?i)task parameters & scoring|key parameters", "", detail)
+        detail = " ".join(line.strip() for line in detail.splitlines()[1:] if line.strip())
+        tasks.append({"title": m["title"].strip(), "kind": m["kind"].title(), "link": d.url, "status": "open",
+                      "detail": detail[:420],
+                      "due": when.strftime("%Y-%m-%d") if when else None,
+                      "points": f"{'up to ' if points.group(1) else ''}{points.group(2)}" if points else None})
+    return {"tasks": tasks, "stats": stats} if tasks else None
+
+
+def portal_summary(portal: dict, dumps: list) -> str:
+    """What the model reads for portal questions: one self-contained block per task, short enough
+    that nothing gets cut off and points can't drift from one task to the next."""
+    lines = [portal["stats"] or "Score: not shown"]
+    briefs = re.findall(r"MONTH'S BRIEF\s*\n+([^\n]+)\n+([^\n]+)", dumps[0].text) if dumps else []
+    if briefs:
+        lines.append("THIS MONTH'S BRIEFS:\n" + "\n".join(f"- {name}: {about[:160]}" for name, about in briefs))
+    for t in portal["tasks"]:
+        facts = [t["kind"], f"{t['points']} points" if t.get("points") else "",
+                 f"last date {t['due']}" if t.get("due") else ""]
+        lines.append(f"TASK: {t['title']} ({', '.join(f for f in facts if f)})\n{t.get('detail', '')}")
+    return "\n\n".join(lines)
+
+
 async def sync_dashboard(rt: Any) -> dict:
     """Read the dashboard, upsert its tasks, return {'new': [...], 'stats': str|None, 'count': n}."""
     dumps = await rt.dashboard.read()
     text = "\n\n".join(d.for_llm() for d in dumps)
-    result = await extract_tasks(rt, text)
-    new = []
+    portal = parse_portal(dumps)
+    if portal is None and rt.memory.get("dashboard_is_portal"):
+        # Signed out, still loading, or the browser was busy: keep what we have.
+        raise RuntimeError("The portal didn't show your tasks. Sign in again from Connections if this repeats.")
+    result = portal or await extract_tasks(rt, text)
+    # Portal tasks repeat every month under the same name, so each month's copy is its own task.
+    month = datetime.now().strftime("%Y-%m") if portal else ""
+    finished = {t.ext_id for t in rt.memory.tasks(include_done=True) if t.status in ("done", "completed", "submitted")}
+    new, current = [], set()
     for t in result["tasks"]:
-        status = str(t.get("status") or "open").lower()
+        key = task_key(t["title"] + month)
+        current.add(key)
+        status = "done" if key in finished else str(t.get("status") or "open").lower()
+        title = t["title"].strip()
         tid, created = rt.memory.upsert_task(
-            "dashboard", task_key(t["title"]), t["title"].strip(), t.get("due") or None, status,
-            str(t["points"]) if t.get("points") else None, t.get("link") or None)
+            "dashboard", key, title, t.get("due") or None, status,
+            str(t["points"]) if t.get("points") else None, t.get("link") or None, t.get("kind") or None)
         if created:
-            new.append(t["title"])
+            new.append(title)
+    if portal:  # an exact read: anything no longer on the portal is over
+        for old in rt.memory.tasks():
+            if old.source == "dashboard" and old.ext_id not in current:
+                rt.memory.set_task_status(old.id, "completed")
+    rt.memory.set("dashboard_is_portal", bool(portal))
     rt.memory.set("dashboard_synced_at", time.time())
     rt.memory.set("dashboard_stats", result.get("stats"))
-    rt.memory.set("dashboard_text", text[:6000])
+    rt.memory.set("dashboard_text", portal_summary(portal, dumps) if portal else text[:6000])
     return {"new": new, "stats": result.get("stats"), "count": len(result["tasks"])}
 
 

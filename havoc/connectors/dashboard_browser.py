@@ -36,7 +36,9 @@ EXTRACT_JS = r"""
 """
 
 # Links on the dashboard worth following to find more tasks.
-TASKY = re.compile(r"task|mission|activit|challenge|report|submission|event|campaign|assignment|leader|point", re.I)
+TASKY = re.compile(r"task|mission|activit|challenge|report|submission|event|campaign|assignment|score|point", re.I)
+# Other people's scores: long, and a small model reports the top one as yours.
+OTHERS = re.compile(r"leader", re.I)
 SIGN_IN_HOSTS = ("accounts.google.com",)
 
 
@@ -140,11 +142,14 @@ class DashboardBrowser:
     def _follow(dump: PageDump, limit: int, seen: set[str]) -> list[str]:
         host = urlparse(dump.url).netloc
         out: list[str] = []
-        for text, href in dump.links:
+        # Your own score page first, so it's never the one that falls off the limit.
+        for text, href in sorted(dump.links, key=lambda x: "score" not in f"{x[0]} {x[1]}".lower()):
             clean = href.split("#")[0]
             if len(out) >= limit:
                 break
-            if urlparse(clean).netloc == host and clean not in seen and clean not in out and TASKY.search(f"{text} {clean}"):
+            label = f"{text} {urlparse(clean).path}"
+            if (urlparse(clean).netloc == host and clean not in seen and clean not in out
+                    and TASKY.search(label) and not OTHERS.search(label)):
                 out.append(clean)
         return out
 

@@ -27,6 +27,9 @@ CHALLENGE = re.compile(r"just a moment\.\.\.|performing security verification|ve
 STOP = set("the a an and or of to in on for with what when where who why how is are was were does did do "
            "about from into this that these those it its be by as at my me i you your our their latest "
            "first find tell show give".split())
+# Words that match any news page: on their own they say nothing about the topic.
+GENERIC = set("news latest today month week year update updates recent current new january february march april may "
+              "june july august september october november december".split())
 
 
 class BlockedError(RuntimeError):
@@ -103,13 +106,17 @@ def rank(query: str, results: list[dict]) -> list[dict]:
 def search(query: str, n: int = 5) -> list[dict]:
     """Search with whichever engine answers: the ddgs library, then Bing, then DuckDuckGo Lite.
     Results are re-ranked by keyword overlap so generic pages don't crowd out relevant ones."""
+    topic = {w for w in keywords(query) - GENERIC if not w.isdigit()}
     for engine in (_ddg, _bing, _ddg_lite):
         try:
             results = [r for r in engine(query, max(n * 2, 10)) if r.get("href", "").startswith("http")]
-            if results:
-                return rank(query, results)[:n]
         except Exception:  # noqa: BLE001 - next engine
             continue
+        if topic:  # an engine that ignored the question is no answer at all
+            results = [r for r in results
+                       if topic & keywords(f"{r.get('title', '')} {r.get('body', '')} {r.get('href', '')}")]
+        if results:
+            return rank(query, results)[:n]
     return []
 
 

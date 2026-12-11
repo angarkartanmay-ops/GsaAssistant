@@ -21,10 +21,11 @@ from .fx import chime
 from .stt import STT
 from .tts import TTS
 from .vad import FRAME, Segmenter, make_vad
-from .wake import match_wake
+from .wake import is_noise, match_wake
 
 log = logging.getLogger("havoc.voice")
 SR = 16000
+MAX_FOLLOW_UPS = 3  # then the wake word is needed again, so a noisy room can't keep it talking
 
 
 class VoiceLoop:
@@ -36,8 +37,10 @@ class VoiceLoop:
         names = rt.cfg.assistant.wake_words + [rt.cfg.assistant.spoken_name]
         self.stt = STT(self.cfg.stt_model, self.cfg.stt_device,
                        prompt=f"{rt.cfg.assistant.spoken_name}, GSA, Gemini, Discord, WhatsApp, dashboard.")
-        self.wake_stt = STT(self.cfg.wake_model, "cpu", prompt=", ".join(names))
+        # A short hint: a list of the name's spellings gets echoed back as speech when it's noisy.
+        self.wake_stt = STT(self.cfg.wake_model, "cpu", prompt=f"Hey {rt.cfg.assistant.spoken_name}.")
         self.acks = AckDeck(rt.cfg.assistant.sass)
+        self.followups = 0
         self.frames: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=400)
         self.state = "idle"
         self.awake_until = 0.0
@@ -95,6 +98,7 @@ class VoiceLoop:
 
     def trigger(self) -> None:
         """Hotkey / mic button: interrupt speech and listen for a command."""
+        self.followups = 0
         if self.tts.speaking:
             self.tts.stop()
         self._wake(play=True)
@@ -146,8 +150,9 @@ class VoiceLoop:
                 return
             heard = self.wake_stt.transcribe(audio)
             woke, rest = match_wake(heard, self.rt.cfg.assistant.wake_words)
-            if not woke:
+            if not woke or is_noise(heard, self.rt.cfg.assistant.wake_words):
                 return
+            self.followups = 0
             if len(rest.split()) < 2:
                 self._greet()  # "Havoc." -> a quick spoken line, then listen
                 return
@@ -160,15 +165,28 @@ class VoiceLoop:
             if woke and rest:
                 command = rest
         command = command.strip()
-        if len(command) < 2 or command.lower() in {"thank you.", "thanks.", "you"}:
-            self._set_state("idle")  # whisper's favourite hallucinations on noise
+        if len(command) < 2 or is_noise(command, self.rt.cfg.assistant.wake_words):
+            self._set_state("idle")
             return
+        # Speech picked up in the follow-up window wasn't addressed to Havoc by name: anything that
+        # posts or sends waits for a yes.
+        self.rt.unwoken = awake
+        try:
+            self._turn(command)
+        finally:
+            self.rt.unwoken = False
+        self.followups = self.followups + 1 if awake else 0
+        if self.followups < MAX_FOLLOW_UPS:
+            self._wake(play=False)  # follow-up window: no wake word needed
+        else:
+            self._set_state("idle")
+
+    def _turn(self, command: str) -> None:
         self._emit({"type": "transcript", "text": command})
         self._set_state("thinking")
         fut = asyncio.run_coroutine_threadsafe(self.rt.ask(command, channel="voice"), self.loop)
         reply = fut.result(timeout=self.rt.cfg.llm.timeout_s + 30)
         self.say(reply)
-        self._wake(play=False)  # follow-up window: no wake word needed
 
     def say(self, text: str) -> None:
         spoken = for_speech(text)

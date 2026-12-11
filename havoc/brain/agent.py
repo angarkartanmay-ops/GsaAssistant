@@ -39,6 +39,14 @@ FALSE_SENT = [  # draft mode: nothing was sent, whatever a small model says
 ]
 
 
+# Only these write drafts. A wa.me link on a web or portal page is just a link, not something unsent.
+DRAFTING_TOOLS = {"send_email", "send_reply", "draft_reply", "wa_send", "wa_message", "announce", "schedule_post"}
+
+
+# These wait for a yes when the speech wasn't addressed to Havoc (voice follow-up window).
+SENDING_TOOLS = DRAFTING_TOOLS | {"discord_post", "undo_last_post"}
+
+
 def pin_draft_links(reply: str, links: list[str]) -> str:
     """A Gmail draft link must reach him exactly as the tool built it: small models retype it
     (dropping bcc), and like to say "sent" when nothing went out."""
@@ -96,9 +104,14 @@ BRIEF_KEYS = ("brief", "catch me up", "what did i miss", "update me", "anything 
               "whats new", "worry", "my day", "today", "what's up", "whats up", "anything i should")
 
 
+CLOCK_RE = re.compile(r"\bwhat(?:'?s| is)?\s+(?:the\s+|today'?s\s+)?(?:date|time|day)\b", re.I)
+
+
 def grounding_tool(text: str) -> Optional[str]:
     """The read tool a question about his data must be answered from, or None."""
     low = f" {text.lower()} "
+    if CLOCK_RE.search(low):
+        return None  # the date and time are already in the system prompt
     if ACTION_RE.search(low):
         return None  # requests to do something; the model picks the action tool itself
     for tool_name, keys in GROUND_KEYS:
@@ -291,7 +304,7 @@ class Agent:
         if t is None:
             return f"ERROR: no tool named {name}. Available: {', '.join(self.registry.tools)}"
         args = await prepare_args(t, self.rt, args)
-        if t.needs_confirm(self.rt, args):
+        if t.needs_confirm(self.rt, args) or (self.rt.unwoken and name in SENDING_TOOLS):
             preview = t.describe_call(self.rt, args)
             self.pending = Pending(name, args, preview)
             await emit({"type": "confirm", "tool": name, "preview": preview})
@@ -299,7 +312,8 @@ class Agent:
                     f"preview and ask a short yes/no question:\n{preview}")
         await emit({"type": "tool", "name": name, "status": "running", "args": args})
         result = await self.registry.call(self.rt, name, args)
-        self.turn_links += DRAFT_LINK_RE.findall(result)
+        if name in DRAFTING_TOOLS:
+            self.turn_links += DRAFT_LINK_RE.findall(result)
         await emit({"type": "tool", "name": name, "status": "done"})
         return result
 

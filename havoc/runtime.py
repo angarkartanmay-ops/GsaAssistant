@@ -68,6 +68,7 @@ class Runtime:
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.current_channel = "text"
         self.current_request = ""
+        self.unwoken = False  # True while handling speech that didn't use the wake word
         self.post_log: list[str] = []  # "discord"/"whatsapp" per post, for undo_last_post
         self._stt = None  # Whisper for phone voice notes (shares the voice loop's model when running)
         self._tts = None

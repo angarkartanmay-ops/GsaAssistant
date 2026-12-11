@@ -70,4 +70,7 @@ class STT:
         segments, _ = self.model.transcribe(
             audio.astype(np.float32), language="en", beam_size=3, vad_filter=False,
             condition_on_previous_text=False, initial_prompt=(hint or self.prompt) or None)
-        return " ".join(s.text.strip() for s in segments).strip()
+        # Drop segments Whisper itself isn't confident are speech.
+        return " ".join(s.text.strip() for s in segments
+                        if not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.5)
+                        and s.avg_logprob > -1.2 and s.compression_ratio < 2.4).strip()
